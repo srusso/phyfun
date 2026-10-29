@@ -20,6 +20,8 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 | 12 | `vortex-street` | Water flowing past a rod at Reynolds number 100, shedding a von Kármán vortex street (lattice Boltzmann). |
 | 13 | `navier-stokes` | The Navier-Stokes equations solved directly: a lid-driven cavity against a benchmark, a Kelvin-Helmholtz shear layer and convection in water heated from below. |
 | 14 | `water` | Water with a free surface in a tank (FLIP): a dam break, sloshing against linear theory, and a drop into a pool. |
+| 15 | `crowded-system` | A hundred planets packed around a star, far from stable: they scatter each other, collide and merge, fall into the star and get ejected (Hermite N-body). |
+| 16 | `curl` | Curl made visible with a paddle wheel in a flowing fluid: a pure spin, where F is across its curl, and a corkscrew, where it isn't. |
 
 ### Running
 

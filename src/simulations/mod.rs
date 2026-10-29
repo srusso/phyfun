@@ -1,6 +1,8 @@
 mod argon;
 mod blackhole;
 mod chain_reaction;
+mod crowded_system;
+mod curl;
 mod double_pendulum;
 mod galaxies;
 mod ising;
@@ -38,6 +40,8 @@ pub const SIMULATIONS: &[Entry] = &[
     Entry { name: "vortex-street", create: || Box::new(vortex_street::VortexStreet::new()) },
     Entry { name: "navier-stokes", create: || Box::new(navier_stokes::NavierStokes::new()) },
     Entry { name: "water", create: || Box::new(water::Water::new()) },
+    Entry { name: "crowded-system", create: || Box::new(crowded_system::CrowdedSystem::new()) },
+    Entry { name: "curl", create: || Box::new(curl::Curl::new()) },
 ];
 
 /// Finds a simulation by name (case-insensitive) or by number.

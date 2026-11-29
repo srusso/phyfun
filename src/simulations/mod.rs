@@ -2,6 +2,7 @@ mod argon;
 mod blackhole;
 mod chain_reaction;
 mod coupled_carts;
+mod coupled_pendulums;
 mod crowded_system;
 mod curl;
 mod double_pendulum;
@@ -46,6 +47,7 @@ pub const SIMULATIONS: &[Entry] = &[
     Entry { name: "curl", create: || Box::new(curl::Curl::new()) },
     Entry { name: "rubber-band", create: || Box::new(rubber_band::RubberBand::new()) },
     Entry { name: "coupled-carts", create: || Box::new(coupled_carts::CoupledCarts::new()) },
+    Entry { name: "coupled-pendulums", create: || Box::new(coupled_pendulums::CoupledPendulums::new()) },
 ];
 
 /// Finds a simulation by name (case-insensitive) or by number.

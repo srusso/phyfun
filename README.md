@@ -24,6 +24,7 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 | 16 | `curl` | Curl made visible with a paddle wheel in a flowing fluid: a pure spin, where F is across its curl, and a corkscrew, where it isn't. |
 | 17 | `rubber-band` | Moving a rubber band off a hitch round a sourdough jug's handle onto the mark without cutting it, checked to never pass through the jug, the handle or itself. |
 | 18 | `coupled-carts` | Two carts of different masses between two walls, joined by three springs of different stiffness, and the two normal modes their motion is made of. |
+| 19 | `coupled-pendulums` | Three identical pendulums in a row, their bobs joined by two springs, swinging at any angle, and the three normal modes of their small swings. |
 
 ### Running
 

@@ -22,6 +22,8 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 | 14 | `water` | Water with a free surface in a tank (FLIP): a dam break, sloshing against linear theory, and a drop into a pool. |
 | 15 | `crowded-system` | A hundred planets packed around a star, far from stable: they scatter each other, collide and merge, fall into the star and get ejected (Hermite N-body). |
 | 16 | `curl` | Curl made visible with a paddle wheel in a flowing fluid: a pure spin, where F is across its curl, and a corkscrew, where it isn't. |
+| 17 | `rubber-band` | Moving a rubber band off a hitch round a sourdough jug's handle onto the mark without cutting it, checked to never pass through the jug, the handle or itself. |
+| 18 | `coupled-carts` | Two carts of different masses between two walls, joined by three springs of different stiffness, and the two normal modes their motion is made of. |
 
 ### Running
 

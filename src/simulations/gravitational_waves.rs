@@ -5,6 +5,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{draw_label_px, label_size, wrap};
+
 // Units: SI inside `Binary`; the scenes are given in solar masses, Mpc, Hz.
 //
 // Two point masses on a circular orbit lose energy to gravitational waves (quadrupole formula,
@@ -29,6 +31,12 @@ const G: f64 = 6.674_30e-11;
 const C: f64 = 299_792_458.0;
 const M_SUN: f64 = 1.988_47e30;
 const MPC: f64 = 3.085_677_581e22;
+/// Light-years in a megaparsec.
+const LY_PER_MPC: f64 = 3.261_564e6;
+/// Proton diameter (m), roughly: the yardstick for the detector's arm-length change.
+const PROTON: f64 = 1.7e-15;
+/// LIGO arm length (m).
+const LIGO_ARM: f64 = 4000.0;
 
 /// The animation is sampled at this rate (steps per second of playback).
 const STEPS_PER_SECOND: f64 = 120.0;
@@ -367,6 +375,7 @@ impl GravitationalWaves {
         }
     }
 
+    /// Inspiral: status line and what is happening, in words.
     fn hud_inspiral(&self) -> Vec<String> {
         let inspiral = self.inspiral();
         let binary = &inspiral.binary;
@@ -374,43 +383,89 @@ impl GravitationalWaves {
         let f = binary.wave_frequency(a);
         let cos_i = INCLINATIONS[self.inclination].to_radians().cos();
         let h = self.amplitude() * (1.0 + cos_i * cos_i) / 2.0;
-        let exaggeration = self.ring_factor();
-        let state = match self.since_merger {
+        let black_holes = self.scene == 0;
+        let status = match self.since_merger {
             None => {
                 let tau = binary.coalescence_time(a) - binary.coalescence_time(binary.isco());
-                format!("time to merger: {} ({})", Self::format_time(tau), inspiral.note)
+                format!(
+                    "{}   merger in {} ({}), slowed {:.0}x   playback x{}",
+                    inspiral.name,
+                    Self::format_time(tau),
+                    inspiral.note,
+                    self.slow_motion(),
+                    self.speed()
+                )
             }
-            Some(_) => "MERGER - the ringdown shown is a cartoon".to_string(),
+            Some(_) => format!("{}   MERGED", inspiral.name),
         };
-        vec![
-            inspiral.name.to_string(),
-            state,
-            format!("separation {:.0} km, v/c = {:.2}", a / 1e3, binary.speed_over_c(a)),
-            format!("f_GW = {:.0} Hz (chirping at {:.0} Hz/s)", f, binary.chirp_rate(f)),
-            format!("h+ = {:.2e} at tilt {} deg, ring exaggerated {:.1e}", h, INCLINATIONS[self.inclination], exaggeration),
-            format!(
-                "playback x{}: time to merger / {:.1} per s, slowed {:.0}x",
-                self.speed(),
-                (self.w_start / inspiral.duration * self.speed()).exp(),
-                self.slow_motion()
+        let pair = if black_holes { "black holes" } else { "neutron stars" };
+        let light_years = binary.distance / MPC * LY_PER_MPC;
+        let mut caption = match self.since_merger {
+            None if self.history.len() <= 1 => format!(
+                "Two {pair} orbit each other {:.0} km apart at {:.2}c. The orbit stirs space-time and \
+                 sends out gravitational waves, which carry energy away: the {pair} spiral in, faster \
+                 and faster. Press SPACE.",
+                a / 1e3,
+                binary.speed_over_c(a)
             ),
-        ]
+            None => format!(
+                "Separation {:.0} km, speed {:.2}c. The waves (left) spiral out at the speed of light at \
+                 twice the orbital frequency: now {f:.0} Hz, rising {:.0} Hz every second, the 'chirp' a \
+                 detector hears (top right). {:.1} billion light-years away the strain is {h:.1e}: a {:.0} \
+                 km detector arm changes length by 1/{:.0} of a proton (bottom right, hugely exaggerated).",
+                a / 1e3,
+                binary.speed_over_c(a),
+                binary.chirp_rate(f),
+                light_years / 1e9,
+                LIGO_ARM / 1e3,
+                PROTON / (h * LIGO_ARM)
+            ),
+            Some(_) if black_holes => "Merged into one black hole, which rings down in milliseconds (a cartoon \
+                                       here). In the real GW150914 about 3 suns' worth of mass became wave \
+                                       energy, more power than all the stars in the visible universe, for an instant."
+                .to_string(),
+            Some(_) => "The neutron stars collided. GW170817 was also seen in light: a gamma-ray burst 1.7 s \
+                        later and a kilonova that forged heavy elements such as gold."
+                .to_string(),
+        };
+        if self.inclination != 0 {
+            caption.push_str(&format!(
+                " Seen tilted at {} degrees, the waves are weaker and the x polarisation (blue) fades; \
+                 edge-on it vanishes.",
+                INCLINATIONS[self.inclination]
+            ));
+        }
+        let mut lines = vec![status];
+        lines.extend(wrap(&caption));
+        lines
     }
 
+    /// Hulse-Taylor: status line and the story, with live numbers.
     fn hud_hulse_taylor(&self) -> Vec<String> {
         let m = (HT_M1 + HT_M2) * M_SUN;
         let p_dot = Self::ht_period_derivative();
         // Kepler: a^3 = G M P^2 / (4 pi^2), and a ~ P^(2/3), so da/dt = (2/3) a (dP/dt) / P.
         let a = (G * m * HT_PERIOD * HT_PERIOD / (4.0 * PI * PI)).powf(1.0 / 3.0);
         let a_dot = 2.0 / 3.0 * a * p_dot / HT_PERIOD;
-        vec![
-            "Hulse-Taylor pulsar: 1.44 + 1.39 M_sun, e = 0.617, P = 7.75 h".to_string(),
-            format!("year {:.1} since 1975 (playback x{})", self.years, self.speed()),
-            format!("dP/dt = {:.2e} s/s ({:.0} us per year)", p_dot, p_dot * YEAR * 1e6),
-            format!("orbit shrinks {:.1} m per year, {:.0} m so far", -a_dot * YEAR, -a_dot * YEAR * self.years),
-            format!("periastron now {:.1} s early to a fixed clock", -Self::ht_shift(self.years)),
-            "measured / General Relativity = 0.998 +- 0.002".to_string(),
-        ]
+        let caption = format!(
+            "Two neutron stars orbit each other every 7.75 hours; one is a pulsar, whose radio ticks \
+             make a superb clock. General relativity says the orbit must shrink as it radiates \
+             gravitational waves: by {:.1} m a year, so the orbit speeds up and the closest approach \
+             (periastron) comes earlier and earlier, growing like a parabola. Year {:.0}: {:.1} s early, \
+             orbit {:.0} m smaller. Observations match GR to 0.2%: the first evidence for gravitational \
+             waves (Nobel prize 1993).",
+            -a_dot * YEAR,
+            1975.0 + self.years,
+            -Self::ht_shift(self.years),
+            -a_dot * YEAR * self.years
+        );
+        let mut lines = vec![format!(
+            "Hulse-Taylor pulsar: 1.44 + 1.39 suns, period 7.75 h, period shrinking {:.0} us per year   playback x{}",
+            -p_dot * YEAR * 1e6,
+            self.speed()
+        )];
+        lines.extend(wrap(&caption));
+        lines
     }
 
     /// Ring displacement factor: strain x factor = fractional stretch (before soft saturation).
@@ -475,7 +530,7 @@ impl GravitationalWaves {
             let ring = size * (1.0 + 0.15 * (self.amplitude() / h_ref) as f32 * (2.0 * PI * REV_RINGDOWN * t).sin() as f32);
             draw_circle(centre.x, centre.y, ring, inspiral.star_color);
             draw_circle_lines(centre.x, centre.y, ring, 2.0, WHITE);
-            draw_text("merged", centre.x - 28.0, centre.y + half - 8.0, 22.0, YELLOW);
+            draw_text("merged", centre.x - 28.0, centre.y + half - 8.0, label_size(), YELLOW);
             return;
         }
         let a = a_draw(self.separation());
@@ -493,9 +548,10 @@ impl GravitationalWaves {
         let mid = top + height / 2.0;
         draw_rectangle_lines(left, top, width, height, 1.0, DARKGRAY);
         draw_line(left, mid, left + width, mid, 1.0, Color::new(0.3, 0.3, 0.35, 1.0));
-        draw_text("strain at the detector (playback time, not real time)", left, top - 6.0, 20.0, GRAY);
+        let font = label_size();
+        draw_text("what a detector records: the strain, stretched in time", left, top - 0.5 * font, font, GRAY);
         let h_ref = self.reference_strain();
-        draw_text(format!("+-{:.1e}", h_ref), left + 4.0, top + 16.0, 18.0, GRAY);
+        draw_text(format!("+-{:.1e}", h_ref), left + 4.0, top + font, font, GRAY);
 
         let incl = INCLINATIONS[self.inclination].to_radians();
         let plus = (1.0 + incl.cos().powi(2)) / 2.0;
@@ -513,8 +569,12 @@ impl GravitationalWaves {
             }
             previous = Some(now);
         }
-        draw_text("h+", left + width - 60.0, top + 18.0, 20.0, Color::new(1.0, 0.6, 0.15, 1.0));
-        draw_text("hx", left + width - 30.0, top + 18.0, 20.0, Color::new(0.3, 0.6, 1.0, 1.0));
+        // On a dark backing, as the curves run underneath.
+        let right = vec2(left + width - 6.0, top + 0.9 * font);
+        draw_label_px(right, "+ polarisation", Color::new(1.0, 0.6, 0.15, 1.0), 1.0);
+        draw_label_px(right + vec2(0.0, 1.3 * font), "x polarisation", Color::new(0.3, 0.6, 1.0, 1.0), 1.0);
+        draw_text("older", left + 4.0, top + height + 1.2 * font, font, GRAY);
+        draw_text("now", left + width - 2.0 * font, top + height + 1.2 * font, font, GRAY);
     }
 
     /// A ring of free test particles in the plane of the sky, stretched and squeezed by the wave.
@@ -546,7 +606,17 @@ impl GravitationalWaves {
             draw_circle(p.x, p.y, 3.0, color);
         }
         draw_circle(centre.x, centre.y, 2.0, GRAY);
-        draw_text("ring of free test particles", centre.x - 100.0, centre.y - radius - 14.0, 20.0, GRAY);
+        let font = label_size();
+        let lines = [
+            "a ring of floating particles".to_string(),
+            "as the wave passes through it".to_string(),
+            // Strain times the ring factor is the drawn stretch, so the factor is the exaggeration.
+            format!("(stretch exaggerated {:.0e} times,", self.ring_factor()),
+            "E changes it)".to_string(),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            draw_text(line, centre.x + radius + 1.5 * font, centre.y - radius + 1.3 * font * (i as f32 + 0.5), font, GRAY);
+        }
     }
 
     /// Hulse-Taylor: the eccentric orbit of the two stars about their centre of mass.
@@ -585,24 +655,27 @@ impl GravitationalWaves {
         draw_circle(focus.x, focus.y, 2.5, GRAY);
         draw_circle(pulsar.x, pulsar.y, 9.0, Color::new(0.6, 0.8, 1.0, 1.0));
         draw_circle(companion.x, companion.y, 9.0, Color::new(1.0, 0.7, 0.5, 1.0));
-        draw_text("pulsar", pulsar.x + 12.0, pulsar.y - 8.0, 20.0, WHITE);
-        draw_text("orbit drawn not to scale, speed only for show", centre.x - half + 6.0, centre.y + half - 8.0, 18.0, GRAY);
+        let font = label_size();
+        draw_text("pulsar", pulsar.x + 12.0, pulsar.y - 8.0, font, WHITE);
+        draw_text("companion", companion.x + 12.0, companion.y - 8.0, font, GRAY);
+        draw_text("orbit not to scale, speed only for show", centre.x - half + 6.0, centre.y + half - 8.0, font, GRAY);
     }
 
     /// Hulse-Taylor: the cumulative periastron shift against years, a parabola.
     fn draw_shift_plot(&self, left: f32, top: f32, width: f32, height: f32) {
         draw_rectangle_lines(left, top, width, height, 1.0, DARKGRAY);
-        draw_text("periastron arrives earlier and earlier (seconds, General Relativity)", left, top - 6.0, 20.0, GRAY);
+        let font = label_size();
+        draw_text("how early periastron arrives, in seconds, as General Relativity predicts", left, top - 0.5 * font, font, GRAY);
         let max_shift = -Self::ht_shift(HT_SPAN_YEARS);
         let to_screen = |years: f64| {
             let shift = -Self::ht_shift(years);
             vec2(left + width * (years / HT_SPAN_YEARS) as f32, top + 0.05 * height + 0.9 * height * (shift / max_shift) as f32)
         };
         draw_line(left, top + 0.05 * height, left + width, top + 0.05 * height, 1.0, Color::new(0.4, 0.4, 0.45, 1.0));
-        draw_text("0 s: no orbital decay", left + 6.0, top + 0.05 * height - 4.0, 18.0, GRAY);
-        draw_text(format!("{:.0} s", max_shift), left + width - 60.0, top + height - 6.0, 18.0, GRAY);
-        draw_text("1975", left, top + height + 18.0, 18.0, GRAY);
-        draw_text("2035", left + width - 40.0, top + height + 18.0, 18.0, GRAY);
+        draw_text("0 s: what it would be with no waves", left + 1.5 * font, top + 0.05 * height + 1.3 * font, font, GRAY);
+        draw_text(format!("{:.0} s", max_shift), left + width - 3.0 * font, top + height - 6.0, font, GRAY);
+        draw_text("1975", left, top + height + 1.2 * font, font, GRAY);
+        draw_text("2035", left + width - 2.5 * font, top + height + 1.2 * font, font, GRAY);
         let steps = 120;
         let mut previous = to_screen(0.0);
         for k in 1..=steps {
@@ -676,22 +749,30 @@ impl Simulation for GravitationalWaves {
         // Screen coordinates (y down) so that text and layout follow the window size.
         set_default_camera();
         let (w, h) = (screen_width(), screen_height());
-        let half = (0.25 * h).min(0.17 * w);
-        let orbit_centre = vec2(0.02 * w + half + 10.0, 0.66 * h);
+        let font = label_size();
+        // The top fifth is kept for the HUD.
+        let half = (0.3 * h).min(0.2 * w);
+        let orbit_centre = vec2(0.04 * w + half, 0.56 * h);
+        let title = if self.scene == 2 {
+            "the two neutron stars, seen from above"
+        } else {
+            "seen from above: the waves spiral out (orange and blue: space stretched one way or the other)"
+        };
+        draw_text(title, orbit_centre.x - half, orbit_centre.y - half - 0.5 * font, font, GRAY);
 
         if self.scene == 2 {
             self.draw_hulse_taylor_orbit(orbit_centre, half);
-            self.draw_shift_plot(0.42 * w, 0.47 * h, 0.54 * w, 0.40 * h);
+            self.draw_shift_plot(0.5 * w, 0.32 * h, 0.46 * w, 0.45 * h);
         } else {
             self.draw_orbit_panel(orbit_centre, half);
-            self.draw_plot(0.42 * w, 0.48 * h, 0.55 * w, 0.20 * h);
-            self.draw_ring(vec2(0.70 * w, 0.84 * h), 0.09 * h);
+            self.draw_plot(0.5 * w, 0.32 * h, 0.46 * w, 0.2 * h);
+            self.draw_ring(vec2(0.6 * w, 0.72 * h), 0.11 * h);
         }
         draw_text(
-            "1-3 scene  UP/DOWN speed  I tilt  E exaggerate  R restart",
-            0.38 * w,
-            h - 20.0,
+            "1 black holes  2 neutron stars  3 Hulse-Taylor pulsar   UP/DOWN speed   I tilt   E exaggeration   R restart",
             20.0,
+            h - 52.0,
+            font,
             GRAY,
         );
     }

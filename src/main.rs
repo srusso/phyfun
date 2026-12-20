@@ -46,6 +46,8 @@ fn camera_for(bounds: Rect) -> Camera2D {
 }
 
 async fn run(create: fn() -> Box<dyn Simulation>, title: String) {
+    // Full screen, so the text in the corners takes a small share of it.
+    set_fullscreen(true);
     let mut sim = create();
     let mut paused = true; // start paused
     let mut finished = false; // simulation is over; its final state stays on screen

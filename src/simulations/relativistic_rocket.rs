@@ -2,6 +2,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::wrap;
+
 // Units: c = 1, time in years, distance in light-years.
 
 /// 1 g in ly/yr^2: 9.80665 m/s^2 * (1 yr)^2 / (1 ly), with 1 yr = 365.25 d and 1 ly = 9.4607e15 m.
@@ -121,6 +123,41 @@ impl RelativisticRocket {
     }
 
     /// Position (0 to 1) along the log distance bar.
+    /// What is happening on the trip, in words.
+    fn caption(&self) -> String {
+        let now = self.state();
+        let g = ACCELERATIONS[self.acceleration];
+        let half = self.trip.tau_total() / 2.0;
+        if self.tau == 0.0 {
+            format!(
+                "The ship accelerates at a steady {g} g, as comfortable as standing on Earth, for \
+                 the first half of the trip, then turns around and brakes for the second half. \
+                 Press SPACE to launch."
+            )
+        } else if self.arrived() {
+            format!(
+                "Arrived, at rest, after {} years on board, while {} years passed on Earth. Nobody \
+                 who waved goodbye would be there to meet the crew.",
+                big(self.trip.tau_total()),
+                big(self.trip.t_total())
+            )
+        } else if self.tau < half {
+            format!(
+                "Accelerating at {g} g. The speed creeps toward c but never reaches it. Yet the \
+                 trip keeps getting shorter for the crew: their clocks now run {}x slow, so each \
+                 year on board covers {} light-years.",
+                big(now.phi.cosh()),
+                big(now.phi.sinh())
+            )
+        } else {
+            format!(
+                "Past halfway the ship has turned around and brakes at {g} g, mirroring the first \
+                 half. Speed now {:.6}c.",
+                now.phi.tanh()
+            )
+        }
+    }
+
     fn bar_position(&self, distance: f64) -> f32 {
         let scale = |d: f64| (1.0 + d / BAR_ORIGIN).log10();
         (scale(distance) / scale(self.trip.distance)) as f32
@@ -194,7 +231,8 @@ impl Simulation for RelativisticRocket {
         // Screen coordinates (y down) so that text and layout follow the window size.
         set_default_camera();
         let (w, h) = (screen_width(), screen_height());
-        let font = 18.0 * h / 600.0;
+        // Grows with the window, but not without limit on a big screen.
+        let font = (18.0 * h / 600.0).min(28.0);
         let now = self.state();
         let u = self.tau / self.trip.tau_total();
         let flip = self.tau > self.trip.tau_total() / 2.0;
@@ -205,12 +243,25 @@ impl Simulation for RelativisticRocket {
             ("SHIP", self.tau, ORANGE),
             ("EARTH", now.t, SKYBLUE),
         ];
-        for (i, (label, years, color)) in clocks.into_iter().enumerate() {
-            let top = (40.0 + 95.0 * i as f32) * h / 600.0;
+        // Below the HUD (about 130 px), stacked by font size so they follow the window.
+        let mut top = 130.0 + font;
+        for (label, years, color) in clocks {
             draw_text(label, w * 0.64, top, 1.2 * font, GRAY);
             let text = format!("{} yr", big(years));
             let size = measure_text(&text, None, (2.2 * font) as u16, 1.0);
-            draw_text(&text, w - 20.0 - size.width, top + 42.0 * h / 600.0, 2.2 * font, color);
+            draw_text(&text, w - 20.0 - size.width, top + 2.2 * font, 2.2 * font, color);
+            top += 3.8 * font;
+        }
+        // Live numbers under the clocks.
+        let stats = [
+            format!("speed {:.6}c   (1 - v/c = {:.1e})", now.phi.tanh(), one_minus_beta(now.phi)),
+            format!("gamma {}: one ship year = {} Earth years", big(now.phi.cosh()), big(now.phi.cosh())),
+            format!("covered {} of {} ly", big(now.x), big(self.trip.distance)),
+            format!("photon-rocket fuel: {} kg per kg of ship", mass_ratio(self.trip.phi_max())),
+        ];
+        for line in &stats {
+            draw_text(line, w * 0.64, top, 0.9 * font, GRAY);
+            top += 1.2 * font;
         }
 
         // Log distance bar from Earth to the destination.
@@ -236,7 +287,7 @@ impl Simulation for RelativisticRocket {
         }
         draw_text("ly", x1 + 0.5 * font, y + 1.6 * font, 0.9 * font, GRAY);
         draw_line(flip_x, y - 8.0, flip_x, y + 8.0, 2.0, WHITE);
-        draw_text("flip", flip_x - 0.8 * font, y + 3.4 * font, font, WHITE);
+        draw_text("halfway: flip and brake", flip_x - 0.8 * font, y + 3.4 * font, 0.9 * font, WHITE);
         // Landmarks, staggered on two levels so neighbouring names don't overlap.
         let mut level = 0;
         for place in DESTINATIONS.iter().filter(|place| place.distance <= self.trip.distance * 1.0001) {
@@ -257,15 +308,34 @@ impl Simulation for RelativisticRocket {
         let tau_total = self.trip.tau_total();
         let gamma_max_log = self.trip.phi_max().cosh().log10().max(1e-9);
         let t_scale = (1.0 + self.trip.t_total()).log10();
-        draw_text("gamma (log) vs ship time", 0.07 * w, plot_y - 6.0, font, GRAY);
+        draw_text("time dilation factor gamma (log scale) against ship years", 0.07 * w, plot_y - 6.0, font, GRAY);
         plot(0.07 * w, plot_y, plot_w, plot_h, u, ORANGE, |u| {
             self.trip.at(u * tau_total).phi.cosh().log10() / gamma_max_log
         });
-        draw_text("Earth time (log) vs ship time; grey: no relativity", 0.55 * w, plot_y - 6.0, font, GRAY);
+        draw_text("Earth years (blue, log scale) against ship years", 0.55 * w, plot_y - 6.0, font, GRAY);
         plot(0.55 * w, plot_y, plot_w, plot_h, u, GRAY, |u| (1.0 + u * tau_total).log10() / t_scale);
         plot(0.55 * w, plot_y, plot_w, plot_h, u, SKYBLUE, |u| {
             (1.0 + self.trip.at(u * tau_total).t).log10() / t_scale
         });
+        // Axis ends.
+        let small = 0.8 * font;
+        let below = plot_y + plot_h + 1.1 * small;
+        for x in [0.07 * w, 0.55 * w] {
+            draw_text("0", x, below, small, GRAY);
+            let end = format!("{} ship years", big(tau_total));
+            let width = measure_text(&end, None, small as u16, 1.0).width;
+            draw_text(&end, x + plot_w - width, below, small, GRAY);
+        }
+        draw_text(big(self.trip.phi_max().cosh()), 0.07 * w + 6.0, plot_y + small, small, ORANGE);
+        draw_text(format!("{} yr", big(self.trip.t_total())), 0.55 * w + 6.0, plot_y + small, small, SKYBLUE);
+        draw_text("grey: if Earth's clock ran like the ship's", 0.55 * w + 6.0, plot_y + plot_h - 6.0, small, GRAY);
+        draw_text(
+            "1-5 destination   A acceleration   UP/DOWN playback speed   R restart",
+            20.0,
+            h - 52.0,
+            0.9 * font,
+            GRAY,
+        );
     }
 
     fn handle_input(&mut self) {
@@ -291,32 +361,18 @@ impl Simulation for RelativisticRocket {
     }
 
     fn hud(&self) -> Vec<String> {
-        let now = self.state();
         let destination = DESTINATIONS[self.destination];
-        let note = if self.destination == DESTINATIONS.len() - 1 { " (no expansion)" } else { "" };
-        let phase = if self.arrived() {
-            "ARRIVED at rest"
-        } else if self.tau > self.trip.tau_total() / 2.0 {
-            "decelerating"
-        } else {
-            "accelerating"
-        };
-        vec![
-            format!(
-                "{} {} ly{}, {} g",
-                destination.name,
-                big(destination.distance),
-                note,
-                ACCELERATIONS[self.acceleration]
-            ),
-            format!("{phase}, {} ly covered", big(now.x)),
-            format!("v = {:.6} c   1 - v/c = {:.2e}", now.phi.tanh(), one_minus_beta(now.phi)),
-            format!("gamma = {}", big(now.phi.cosh())),
-            format!("photon rocket mass ratio: {}", mass_ratio(self.trip.phi_max())),
-            format!("trip: {} yr aboard, {} yr on Earth", big(self.trip.tau_total()), big(self.trip.t_total())),
-            format!("playback {}x", self.speed),
-            "1-5: trip  A: 1/2/0.1 g  UP/DOWN: speed  R: restart".to_string(),
-        ]
+        let note = if self.destination == DESTINATIONS.len() - 1 { " (ignoring the expansion of space)" } else { "" };
+        let mut lines = vec![format!(
+            "To {}, {} ly away{}, at {} g   playback {}x",
+            destination.name,
+            big(destination.distance),
+            note,
+            ACCELERATIONS[self.acceleration],
+            self.speed
+        )];
+        lines.extend(wrap(&self.caption()));
+        lines
     }
 }
 

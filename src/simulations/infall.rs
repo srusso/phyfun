@@ -4,6 +4,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{label_size, wrap};
+
 // Units: geometric, G = c = 1 and the black hole's mass M = 1 (as in `blackhole`). Lengths are in
 // GM/c^2, times in GM/c^3. The horizon is at r = 2 and the physics is the same for every mass; the
 // mass only sets what an M is in kilometres and seconds (see `Scene`).
@@ -294,6 +296,49 @@ impl Infall {
         self.fall.observer_time(self.fall.x_of_proper_time(tau))
     }
 
+    /// What is happening, in words.
+    fn caption(&self) -> String {
+        let scene = self.scene();
+        let fall = &self.fall;
+        let pulse = scene.time_text(PULSE_INTERVAL);
+        let mode = if self.observer_driven {
+            " (Playback now follows the observer's clock, T: the probe never even reaches the horizon.)"
+        } else {
+            ""
+        };
+        let text = if self.tau == 0.0 && self.t_obs == 0.0 {
+            format!(
+                "A probe is dropped from rest at r = 10M toward a black hole ({}), M = {:.0} km. It \
+                 flashes a light pulse every {pulse} of its own time. Left: the fall as the probe \
+                 lives it. Right: what a far-away observer sees. Press SPACE.",
+                scene.name,
+                scene.km_per_m()
+            )
+        } else if !self.outside() {
+            format!(
+                "The probe crossed the horizon at {} of its own time and felt nothing special there. \
+                 But no light from inside can get out: the observer will only ever see {} of its \
+                 pulses. The probe hits the singularity only {} after crossing.",
+                scene.time_text(fall.horizon_proper_time()),
+                self.pulses_received(),
+                scene.time_text(fall.singularity_proper_time() - fall.horizon_proper_time())
+            )
+        } else if fall.redshift(self.x) > 3.0 {
+            "Close to the horizon, each pulse needs longer to climb out than the one before. The \
+             observer sees the probe slow down, turn red and fade, frozen just above the horizon: \
+             the redshift grows e-fold every 4M of the observer's time, forever."
+                .to_string()
+        } else {
+            format!(
+                "Falling, and speeding up: {:.2}c past a hovering observer. On the probe's own clock \
+                 nothing special happens. Far away, the pulses arrive a bit stretched out: 1 + z = {:.2}.",
+                fall.local_speed(self.x),
+                fall.redshift(self.x)
+            )
+        };
+        format!("{text}{mode}")
+    }
+
     fn at_end(&self) -> bool {
         if self.observer_driven {
             self.t_obs >= self.curve.last().map_or(0.0, |&(t, _)| t)
@@ -380,35 +425,45 @@ impl Simulation for Infall {
         set_default_camera();
         let (w, h) = (screen_width(), screen_height());
         let fall = &self.fall;
+        let scene = self.scene();
+        let font = label_size();
+        // Widths that follow the window: the horizon band and the tick marks.
+        let band = 0.03 * h;
+        let tick = 0.012 * h;
 
         // Both panels show the radial line: r = DROP_RADIUS + margin at the top, r = 0 at the bottom.
-        let top = 0.14 * h;
-        let bottom = 0.60 * h;
+        let top = 0.2 * h;
+        let bottom = 0.62 * h;
         let r_top = DROP_RADIUS * 1.05;
         let y_of = |r: f64| bottom - (r / r_top) as f32 * (bottom - top);
-        let probe_x = 0.62 * w;
-        let observer_x = 0.88 * w;
+        let probe_x = 0.38 * w;
+        let observer_x = 0.62 * w;
         let grey = Color::new(0.5, 0.5, 0.55, 1.0);
-        let faint = Color::new(0.3, 0.3, 0.35, 1.0);
+        let faint = Color::new(0.35, 0.35, 0.4, 1.0);
         let lost = Color::new(0.9, 0.25, 0.2, 1.0);
+        let centred = |text: &str, x: f32, y: f32, color: Color| {
+            let width = measure_text(text, None, font as u16, 1.0).width;
+            draw_text(text, x - width / 2.0, y, font, color);
+        };
 
         // Panel titles.
-        draw_text("probe (own clock)", probe_x - 80.0, top - 24.0, 22.0, grey);
-        draw_text("what the observer sees", observer_x - 100.0, top - 24.0, 22.0, grey);
+        centred("THE PROBE, on its own clock", probe_x, top - 1.6 * font, LIGHTGRAY);
+        centred("WHAT THE FAR OBSERVER SEES", observer_x, top - 1.6 * font, LIGHTGRAY);
 
-        for (x, is_probe) in [(probe_x, true), (observer_x, false)] {
+        for x in [probe_x, observer_x] {
             // Inside the horizon, shaded.
-            draw_rectangle(x - 40.0, y_of(2.0), 80.0, y_of(0.0) - y_of(2.0), Color::new(0.35, 0.0, 0.0, 0.5));
+            draw_rectangle(x - band, y_of(2.0), 2.0 * band, y_of(0.0) - y_of(2.0), Color::new(0.35, 0.0, 0.0, 0.5));
             draw_line(x, y_of(r_top), x, y_of(0.0), 1.5, grey);
-            draw_line(x - 40.0, y_of(2.0), x + 40.0, y_of(2.0), 2.0, lost);
-            dashed_line(vec2(x - 30.0, y_of(3.0)), vec2(x + 30.0, y_of(3.0)), faint);
-            draw_line(x - 40.0, y_of(0.0), x + 40.0, y_of(0.0), 3.0, RED);
-            if is_probe {
-                draw_text("horizon r = 2M", x + 46.0, y_of(2.0) + 6.0, 20.0, lost);
-                draw_text("photon sphere 3M", x + 46.0, y_of(3.0) + 6.0, 18.0, faint);
-                draw_text("singularity", x + 46.0, y_of(0.0) + 6.0, 20.0, RED);
-            }
+            draw_line(x - band, y_of(2.0), x + band, y_of(2.0), 2.0, lost);
+            dashed_line(vec2(x - 0.75 * band, y_of(3.0)), vec2(x + 0.75 * band, y_of(3.0)), faint);
+            draw_line(x - band, y_of(0.0), x + band, y_of(0.0), 3.0, RED);
         }
+        // Labels between the two panels, so they serve both.
+        let middle = (probe_x + observer_x) / 2.0;
+        centred("start, r = 10M", middle, y_of(DROP_RADIUS) + 0.3 * font, faint);
+        centred("photon sphere, r = 3M", middle, y_of(3.0) + 0.3 * font, faint);
+        centred("horizon, r = 2M", middle, y_of(2.0) + 0.3 * font, lost);
+        centred("singularity", middle, y_of(0.0) + 0.3 * font, RED);
 
         // Ticks at the radius where each pulse was sent. On the left all of them; on the right only
         // those received. Pulses sent at or inside the horizon (red) never arrive.
@@ -419,43 +474,79 @@ impl Simulation for Infall {
             let y = y_of(r);
             let arrives = k < received;
             let color = if arrives { WHITE } else { lost };
-            draw_line(probe_x - 12.0, y, probe_x - 4.0, y, 2.0, color);
+            draw_line(probe_x - 2.0 * tick, y, probe_x - 0.5 * tick, y, 2.0, color);
             if arrives {
-                draw_line(observer_x - 12.0, y, observer_x - 4.0, y, 2.0, color);
+                draw_line(observer_x - 2.0 * tick, y, observer_x - 0.5 * tick, y, 2.0, color);
             }
         }
 
         // The probe, with a dial that turns once per pulse interval and flashes when a pulse is sent.
         let probe_y = y_of(fall.r(self.x));
-        draw_circle(probe_x, probe_y, 7.0, YELLOW);
+        let dot = 0.008 * h;
+        draw_circle(probe_x, probe_y, dot, YELLOW);
         let phase = self.tau / PULSE_INTERVAL;
         let turn = (phase - phase.floor()) as f32;
         if turn < 0.25 && self.tau < fall.singularity_proper_time() {
-            draw_circle_lines(probe_x, probe_y, 7.0 + 60.0 * turn, 2.0, YELLOW);
+            draw_circle_lines(probe_x, probe_y, dot + 8.0 * dot * turn, 2.0, YELLOW);
         }
-        let dial = vec2(probe_x + 24.0, probe_y - 20.0);
-        let angle = turn * std::f32::consts::TAU;
-        draw_circle_lines(dial.x, dial.y, 14.0, 2.0, grey);
-        draw_line(dial.x, dial.y, dial.x + 12.0 * angle.sin(), dial.y - 12.0 * angle.cos(), 2.0, WHITE);
+
+        // Readouts beside each panel.
+        let right_aligned = |text: &str, x: f32, y: f32, color: Color| {
+            let width = measure_text(text, None, font as u16, 1.0).width;
+            draw_text(text, x - width, y, font, color);
+        };
+        let probe_lines = [
+            (format!("own clock: {}", scene.time_text(self.tau)), WHITE),
+            (format!("r = {:.2}M", fall.r(self.x)), GRAY),
+            if self.outside() {
+                (format!("falling at {:.3}c", fall.local_speed(self.x)), GRAY)
+            } else {
+                ("inside the horizon".to_string(), lost)
+            },
+            (format!("pulses sent: {}", self.pulses_sent()), GRAY),
+        ];
+        // Kept above the graph when the probe nears the singularity.
+        let probe_text_y = probe_y.min(bottom - 2.0 * font);
+        for (i, (text, color)) in probe_lines.iter().enumerate() {
+            right_aligned(text, probe_x - 2.0 * band, probe_text_y + 1.3 * font * i as f32, *color);
+        }
 
         // The image the observer sees: frozen near the horizon, fading and reddening.
+        let text_x = observer_x + 2.0 * band;
+        let mut observer_lines = Vec::new();
         if self.outside() {
             let one_plus_z = fall.redshift(self.x);
-            let color = image_color(one_plus_z);
-            draw_circle(observer_x, probe_y, 7.0, color);
+            draw_circle(observer_x, probe_y, dot, image_color(one_plus_z));
+            if let Some(t) = self.observer_clock() {
+                observer_lines.push((format!("observer's clock: {}", scene.time_text(t)), WHITE));
+            }
+            observer_lines.push((format!("light stretched: 1 + z = {}", z_text(one_plus_z)), GRAY));
+            let next = self.pulses_received();
+            match self.observer_clock() {
+                Some(t) if next as f64 * PULSE_INTERVAL <= fall.horizon_proper_time() => {
+                    let wait = scene.time_text((self.arrival(next) - t).max(0.0));
+                    observer_lines.push((format!("pulses seen: {next}, the next in {wait}"), GRAY));
+                }
+                _ => observer_lines.push((format!("pulses seen: {next}, and no more will come"), GRAY)),
+            }
             if one_plus_z > 8.0 {
-                draw_text("image frozen: the light is", observer_x - 130.0, y_of(0.0) + 24.0, 18.0, grey);
-                draw_text("taking ever longer to arrive", observer_x - 140.0, y_of(0.0) + 42.0, 18.0, grey);
+                observer_lines.push(("image frozen: its light takes".to_string(), grey));
+                observer_lines.push(("ever longer to arrive".to_string(), grey));
             }
         } else {
-            draw_text("probe is inside the horizon:", observer_x - 130.0, y_of(0.0) + 24.0, 18.0, lost);
-            draw_text("none of its light gets out", observer_x - 130.0, y_of(0.0) + 42.0, 18.0, lost);
+            observer_lines.push(("the probe is inside the horizon:".to_string(), lost));
+            observer_lines.push(("none of its light gets out".to_string(), lost));
+            observer_lines.push((format!("pulses seen: {} (and no more)", self.pulses_received()), GRAY));
+        }
+        let lines_y = if self.outside() { probe_y } else { y_of(2.0) };
+        for (i, (text, color)) in observer_lines.iter().enumerate() {
+            draw_text(text, text_x, lines_y + 1.3 * font * i as f32, font, *color);
         }
 
         // Graph: 1 + z of the arriving light against the observer's clock. A straight line on this
         // log scale is exponential growth, with e-folding time 4M.
-        let (left, right) = (0.10 * w, 0.95 * w);
-        let (graph_top, graph_bottom) = (0.72 * h, 0.89 * h);
+        let (left, right) = (0.10 * w, 0.90 * w);
+        let (graph_top, graph_bottom) = (0.77 * h, 0.89 * h);
         let t_max = self.curve.last().map_or(1.0, |&(t, _)| t);
         let ln_max = self.curve.last().map_or(1.0, |&(_, z)| z);
         let to_screen = |t: f64, ln_z: f64| {
@@ -466,9 +557,15 @@ impl Simulation for Infall {
         };
         draw_line(left, graph_bottom, right, graph_bottom, 1.0, grey);
         draw_line(left, graph_top, left, graph_bottom, 1.0, grey);
-        draw_text("1+z of the arriving light (log scale)", left, graph_top - 8.0, 20.0, grey);
-        draw_text("observer clock T", right - 150.0, graph_bottom + 20.0, 20.0, grey);
-        draw_text("0", left - 4.0, graph_bottom + 20.0, 18.0, grey);
+        draw_text(
+            "how stretched (red) the arriving light is, 1 + z, on a log scale: the straight part is exponential growth",
+            left,
+            graph_top - 0.6 * font,
+            font,
+            grey,
+        );
+        right_aligned(&format!("observer's clock, up to {}", scene.time_text(t_max)), right, graph_bottom + 1.2 * font, grey);
+        draw_text("0", left - 4.0, graph_bottom + 1.2 * font, font, grey);
         for pair in self.curve.windows(2) {
             let a = to_screen(pair[0].0, pair[0].1);
             let b = to_screen(pair[1].0, pair[1].1);
@@ -478,6 +575,9 @@ impl Simulation for Infall {
             let p = to_screen(t, fall.redshift(self.x).ln());
             draw_circle(p.x, p.y, 6.0, YELLOW);
         }
+
+        let keys = "1 stellar black hole  2 Sgr A*   T follow the observer's clock   UP/DOWN speed   R restart";
+        draw_text(keys, 20.0, h - 52.0, font, GRAY);
     }
 
     fn dt(&self) -> f64 {
@@ -486,54 +586,23 @@ impl Simulation for Infall {
 
     fn hud(&self) -> Vec<String> {
         let scene = self.scene();
-        let fall = &self.fall;
-        let mut lines = vec![format!("{}/2 {}", self.scene + 1, scene.name)];
-        lines.push(format!(
-            "M = {:.0} km = {}",
+        let clock = if self.observer_driven { "observer's clock" } else { "probe's clock" };
+        let mut lines = vec![format!(
+            "{}/2 {}   M = {:.0} km = {} of light travel   playback {}M/s on the {clock}",
+            self.scene + 1,
+            scene.name,
             scene.km_per_m(),
-            scene.time_text(1.0)
-        ));
-        lines.push(format!("probe tau {:.1}M = {}", self.tau, scene.time_text(self.tau)));
-        if self.outside() {
-            lines.push(format!(
-                "r {:.2}M  speed {:.3}c",
-                fall.r(self.x),
-                fall.local_speed(self.x)
-            ));
-        } else {
-            lines.push(format!("r {:.2}M  inside horizon", fall.r(self.x)));
-        }
-        match self.observer_clock() {
-            Some(t) => {
-                lines.push(format!("observer T {:.1}M = {}", t, scene.time_text(t)));
-                lines.push(format!("1+z {:.3}", fall.redshift(self.x)));
-                let next = self.pulses_received();
-                if next as f64 * PULSE_INTERVAL <= fall.horizon_proper_time() {
-                    lines.push(format!(
-                        "pulse #{} seen, next in {:.1}M",
-                        next - 1,
-                        (self.arrival(next) - t).max(0.0)
-                    ));
-                } else {
-                    lines.push(format!("pulse #{} seen, none left", next - 1));
-                }
-            }
-            None => {
-                lines.push("observer T: never reaches this".to_string());
-                lines.push("1+z infinite".to_string());
-                lines.push(format!("pulse #{} was the last", self.pulses_received() - 1));
-            }
-        }
-        let lost_pulses = self.pulses_sent() - self.pulses_received();
-        lines.push(format!("pulses lost for good: {lost_pulses}"));
-        lines.push(format!(
-            "{} {}M/s | T:time R:restart",
-            if self.observer_driven { "observer clock" } else { "probe clock" },
+            scene.time_text(1.0),
             self.speed
-        ));
-        lines.push("1/2:hole UP/DOWN:speed".to_string());
+        )];
+        lines.extend(wrap(&self.caption()));
         lines
     }
+}
+
+/// 1 + z, readable whether it is 1.2 or 1e30.
+fn z_text(one_plus_z: f64) -> String {
+    if one_plus_z < 1000.0 { format!("{one_plus_z:.2}") } else { format!("{one_plus_z:.1e}") }
 }
 
 #[cfg(test)]
@@ -677,7 +746,7 @@ mod tests {
                 assert!(sim.tau.is_finite() && sim.x.is_finite());
             }
             assert!(!sim.is_over());
-            assert!(!sim.hud().is_empty());
+            assert!(!sim.caption().is_empty());
         }
     }
 }

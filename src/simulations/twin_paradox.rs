@@ -2,6 +2,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{draw_label_px, draw_labels, label, label_size, wrap};
+
 // Units: c = 1, time in years, distance in light-years.
 
 /// 1 g in ly/yr^2: 9.80665 m/s^2 * (1 yr)^2 / (1 ly), with 1 yr = 365.25 d and 1 ly = 9.4607e15 m.
@@ -310,16 +312,101 @@ impl TwinParadox {
         }
     }
 
+    /// The diagram (t from -0.05 to 1.08 of the trip) fills the window's height between the HUD
+    /// at the top (about 170 px) and the status line at the bottom (about 70 px). Home sits at 45%
+    /// of the width; the panel with both ages covers the left.
     fn bounds(&self) -> Rect {
         let t_end = self.trip.t_end();
-        let height = 1.12 * t_end;
-        let width = 1.78 * height;
-        // Home sits right of centre, leaving the left of the window to the HUD.
-        Rect::new((-0.55 * width) as f32, (-0.06 * t_end) as f32, width as f32, height as f32)
+        let (top, bottom) = (170.0 / screen_height() as f64, 70.0 / screen_height() as f64);
+        let height = 1.13 * t_end / (1.0 - top - bottom);
+        let width = height * (screen_width() / screen_height()) as f64;
+        Rect::new((-0.45 * width) as f32, (-0.05 * t_end - bottom * height) as f32, width as f32, height as f32)
+    }
+
+    /// The piece of the trip the traveller is on at home time `t`.
+    fn segment_at(&self, t: f64) -> &Segment {
+        self.trip.segments.iter().rev().find(|segment| segment.t0 <= t).unwrap_or(&self.trip.segments[0])
+    }
+
+    /// What is happening on the trip right now, and why it matters.
+    fn caption(&self) -> String {
+        let now = self.traveller();
+        let d = self.preset.distance();
+        let accelerated = self.preset != Preset::Classic;
+        let accel = self.segment_at(self.t).accel;
+        // Rate at which home's yearly pulses reach the traveller, per year of the traveller's life.
+        let rate = ((1.0 - now.beta()) / (1.0 + now.beta())).sqrt();
+        let mut text = if self.is_over() {
+            format!(
+                "Reunited: the twin who stayed home aged {:.1} years, the traveller only {:.1}. \
+                 Each counted every pulse the other sent, so both agree who is younger.",
+                self.trip.t_end(),
+                self.trip.tau_end()
+            )
+        } else if self.t == 0.0 {
+            format!(
+                "One twin flies to a star {d} light-years away and back; the other stays home. \
+                 Each sends a light pulse every year of their own life (thin diagonal lines)."
+            )
+        } else if (now.x - d).abs() < 0.04 * d || (accelerated && accel < 0.0) {
+            "Turning around at the star. This is what breaks the symmetry: only the traveller \
+             feels a push and changes from one frame to another."
+                .to_string()
+        } else if now.phi > 0.0 && accel > 0.0 {
+            "Accelerating away from home at 1 g, pressed into the seat.".to_string()
+        } else if now.phi > 0.0 {
+            format!(
+                "Flying away at {:.2}c. Home's yearly pulses have to chase the ship, so the \
+                 traveller receives one only every {:.1} of their years.",
+                now.beta(),
+                1.0 / rate
+            )
+        } else if accel > 0.0 {
+            "Braking at 1 g to land back home.".to_string()
+        } else {
+            format!(
+                "Flying home. Now home's pulses rush in {:.1}x faster than they were sent: the \
+                 traveller catches up on the years they missed.",
+                rate
+            )
+        };
+        if self.show_lines {
+            text.push_str(" Green: the home time the traveller calls \"now\".");
+        }
+        text
     }
 
     fn traveller(&self) -> Event {
         self.trip.at_t(self.t)
+    }
+
+    /// Both twins' ages, big, with their pulse counts, in a panel on the left (in pixels).
+    fn draw_panel(&self) {
+        let now = self.traveller();
+        let sent_home = self.home_pulses.iter().filter(|p| p.t_emit <= self.t).count();
+        let sent_traveller = self.traveller_pulses.iter().filter(|p| p.t_emit <= self.t).count();
+        // Small slack so a pulse arriving exactly at the reunion counts.
+        let heard_traveller = self.home_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
+        let heard_home = self.traveller_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
+
+        let size = label_size();
+        let (x, mut y) = (20.0, 0.36 * screen_height());
+        draw_rectangle(x - 10.0, y - 1.6 * size, 15.0 * size, 12.5 * size, Color::new(0.0, 0.0, 0.0, 0.75));
+        for (name, age, color, sent, heard) in [
+            ("HOME TWIN", self.t, SKYBLUE, sent_home, heard_home),
+            ("TRAVELLER", now.tau, ORANGE, sent_traveller, heard_traveller),
+        ] {
+            draw_text(name, x, y, size, color);
+            draw_text(format!("{age:.2} years old"), x, y + 1.8 * size, 1.8 * size, color);
+            draw_text(format!("pulses sent {sent}, received {heard}"), x, y + 3.0 * size, size, GRAY);
+            y += 5.0 * size;
+        }
+        if !self.is_over() && self.t > 0.0 {
+            let speed = format!("traveller's speed {:.2}c, gamma {:.2}", now.beta().abs(), now.gamma());
+            draw_text(speed, x, y - 0.4 * size, size, GRAY);
+        }
+        let keys = "1-3 trip   UP/DOWN cruise speed   S lines of simultaneity";
+        draw_label_px(vec2(screen_width() - 20.0, screen_height() - 52.0), keys, GRAY, 1.0);
     }
 }
 
@@ -412,10 +499,45 @@ impl Simulation for TwinParadox {
             dot(0.0, current.home_time(), 4.0, GREEN);
         }
 
+        // The star, which stays put.
+        let d = self.preset.distance();
+        let mut t = 0.0;
+        while t < t_end * 1.05 {
+            line(d, t, d, (t + 0.012 * t_end).min(t_end * 1.05), 1.5, Color::new(0.8, 0.8, 0.5, 0.6));
+            t += 0.025 * t_end;
+        }
+
         // Present moment (a slice of constant coordinate time) and the two twins.
         line(bounds.x as f64, self.t, x_max, self.t, 1.0, Color::new(0.5, 0.5, 0.5, 0.5));
         dot(0.0, self.t, 6.0, home_color);
         dot(now.x, now.t, 6.0, traveller_color);
+
+        // Labels: who is who, the star, and the scales.
+        let mut labels = Vec::new();
+        let p = |x: f64, t: f64| vec2(x as f32, t as f32);
+        let px = 1.0 / 700.0 * bounds.h; // about a pixel, in world units
+        let top = t_end * 1.07;
+        label(&mut labels, p(0.0, top), "home twin", home_color, 0.5);
+        label(&mut labels, p(d, top), format!("star, {d} ly away"), Color::new(0.8, 0.8, 0.5, 1.0), 0.5);
+        if self.t > 0.0 {
+            label(&mut labels, p(now.x, now.t) + vec2(14.0 * px, 0.0), "traveller", traveller_color, 0.0);
+        }
+        let mut k = 1.0;
+        while k * tick <= t_end * 1.02 {
+            label(&mut labels, p(-6.0 * px as f64, k * tick), format!("{} yr", k * tick), GRAY, 1.0);
+            k += 1.0;
+        }
+        let mut k = 1.0;
+        while k * tick <= d + 0.5 * tick {
+            label(&mut labels, p(k * tick, -0.03 * t_end), format!("{} ly", k * tick), GRAY, 0.5);
+            k += 1.0;
+        }
+        if self.show_lines {
+            let current = SimultaneityLine { event: now };
+            label(&mut labels, p(0.0, current.home_time()) + vec2(-8.0 * px, 0.0), "traveller's \"now\"", GREEN, 1.0);
+        }
+        draw_labels(bounds, &labels);
+        self.draw_panel();
     }
 
     fn dt(&self) -> f64 {
@@ -454,41 +576,18 @@ impl Simulation for TwinParadox {
     }
 
     fn hud(&self) -> Vec<String> {
-        let now = self.traveller();
-        let (beta, gamma) = (now.beta(), now.gamma());
-        let sent_home = self.home_pulses.iter().filter(|p| p.t_emit <= self.t).count();
-        let sent_traveller = self.traveller_pulses.iter().filter(|p| p.t_emit <= self.t).count();
-        // Small slack so a pulse arriving exactly at the reunion counts.
-        let heard_traveller = self.home_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
-        let heard_home = self.traveller_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
-        // Doppler factor for light from home reaching the traveller (signed velocity, away is +).
-        let doppler = ((1.0 - beta) / (1.0 + beta)).sqrt();
-
-        let mut lines = vec![
-            format!(
-                "{} to {} ly, cruise {:.2}c",
-                self.preset.name(),
-                self.preset.distance(),
-                self.beta
-            ),
-            format!("t = {:.2} yr   home age {:.2} yr", self.t, self.t),
-            format!("traveller age {:.2} yr   gamma {:.2}   v = {:+.3}c", now.tau, gamma, beta),
-            format!("home pulses: sent {sent_home}, received by traveller {heard_traveller}"),
-            format!("traveller pulses: sent {sent_traveller}, received by home {heard_home}"),
-            format!("home signals reach the traveller at {doppler:.2}x the rate they are sent"),
-        ];
-        if self.show_lines {
-            let current = SimultaneityLine { event: now };
-            lines.push(format!("traveller thinks home age is now {:.2} yr", current.home_time()));
-        }
-        if self.is_over() {
-            lines.push(format!(
-                "reunited: home aged {:.2} yr, traveller {:.2} yr",
-                self.trip.t_end(),
-                self.trip.tau_end()
-            ));
-        }
-        lines.push("1-3: trips   UP/DOWN: cruise speed   S: simultaneity lines".to_string());
+        let mut lines = vec![format!(
+            "Trip {}: {} to {} ly at {:.2}c",
+            match self.preset {
+                Preset::Classic => 1,
+                Preset::Star4 => 2,
+                Preset::Star25 => 3,
+            },
+            self.preset.name(),
+            self.preset.distance(),
+            self.beta
+        )];
+        lines.extend(wrap(&self.caption()));
         lines
     }
 }

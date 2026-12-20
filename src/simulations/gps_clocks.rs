@@ -2,6 +2,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{label_size, wrap};
+
 // Units: SI (metres, seconds). Clock rates are fractions, offsets are seconds.
 
 /// Speed of light (m/s), exact.
@@ -114,9 +116,48 @@ impl GpsClocks {
         ORBITS[self.orbit]
     }
 
+    /// What is going on, in words.
+    fn caption(&self) -> String {
+        let orbit = self.orbit();
+        let (gravity, speed) = orbit.rates();
+        let per_day = |rate: f64| rate * DAY * 1e6;
+        let net = per_day(gravity + speed);
+        let why = format!(
+            "Up there gravity is weaker, so the clock runs fast (general relativity, {:+.1} us/day), \
+             but it also moves at {:.1} km/s, so it runs slow (special relativity, {:+.1} us/day).",
+            per_day(gravity),
+            (GM / orbit.radius).sqrt() / 1e3,
+            per_day(speed)
+        );
+        let what = match self.orbit {
+            0 if self.corrected => format!(
+                "The factory tunes GPS clocks to tick slow by exactly the {net:.1} us/day they would \
+                 gain, so in orbit they agree with the ground. What is left is a small wobble \
+                 (tens of ns) from the slightly elliptical orbit, which receivers correct in software."
+            ),
+            0 => format!(
+                "Net: {net:+.1} us/day. Signals travel 300 m per microsecond, so without correction the \
+                 position would drift about 11 km per day. Press C to apply the factory correction."
+            ),
+            1 => format!(
+                "The ISS is low and fast: speed wins, and its clocks fall behind by {:.0} us per day.",
+                -net
+            ),
+            2 => "Geostationary satellites are high and slow: gravity wins.".to_string(),
+            _ => "On the Moon's orbit the speed effect is tiny and gravity wins easily.".to_string(),
+        };
+        let start = if self.t == 0.0 { " Press SPACE to start the clocks." } else { "" };
+        format!("{why} {what}{start}")
+    }
+
     /// Distance error of the position fix (m): the signals' travel times are off by the clock error.
     fn position_error(&self) -> f64 {
         C * self.orbit().offset(self.t, self.corrected)
+    }
+
+    /// Only GPS is used for navigation, so only it has a factory correction and a position fix.
+    fn is_gps(&self) -> bool {
+        self.orbit == 0
     }
 }
 
@@ -170,13 +211,14 @@ impl Simulation for GpsClocks {
         // Screen coordinates (y down) so that text and layout follow the window size.
         set_default_camera();
         let (w, h) = (screen_width(), screen_height());
-        let font = 18.0 * h / 600.0;
+        // The same size as the labels in the other simulations.
+        let font = label_size();
         let orbit = self.orbit();
         let (gravity, speed) = orbit.rates();
 
         // Left: Earth, the orbit, the satellite and the ground station (y down on screen).
-        let center = vec2(0.25 * w, 0.74 * h);
-        let earth_radius = 0.055 * h;
+        let center = vec2(0.28 * w, 0.6 * h);
+        let earth_radius = 0.07 * h;
         draw_circle(center.x, center.y, earth_radius, Color::new(0.1, 0.25, 0.5, 1.0));
         draw_circle_lines(center.x, center.y, earth_radius, 2.0, SKYBLUE);
         let orbit_radius = earth_radius * orbit.drawn_radius;
@@ -197,31 +239,34 @@ impl Simulation for GpsClocks {
         let x = 0.60 * w;
         let uncorrected = orbit.offset(self.t, false);
         let corrected = orbit.offset(self.t, true);
+        let gps = self.is_gps();
         let clocks = [
             ("ground clock", 0.0, GREEN, false),
-            ("satellite, raw", uncorrected, ORANGE, !self.corrected),
-            ("satellite, factory-corrected", corrected, SKYBLUE, self.corrected),
+            ("orbiting clock, as is", uncorrected, ORANGE, gps && !self.corrected),
+            ("orbiting clock, slowed at the factory", corrected, SKYBLUE, gps && self.corrected),
         ];
-        for (i, (label, offset, color, used)) in clocks.into_iter().enumerate() {
-            let y = (0.07 + 0.075 * i as f32) * h;
-            draw_text(label, x, y, font, GRAY);
+        let top = 0.17 * h;
+        draw_text("how far each clock is ahead of the ground clock", x, top, font, GRAY);
+        for (i, (label, offset, color, used)) in clocks.into_iter().take(if gps { 3 } else { 2 }).enumerate() {
+            let y = top + (1.8 + 1.6 * i as f32) * font;
+            draw_text(label, x, y, font, LIGHTGRAY);
             let text = if i == 0 { "reference".to_string() } else { time_text(offset) };
-            draw_text(&text, x + 0.19 * w, y, 1.3 * font, color);
+            draw_text(&text, x + 0.2 * w, y, 1.3 * font, color);
             if used {
-                draw_text("< receiver", x + 0.33 * w, y, font, YELLOW);
+                draw_text("< used by receiver", x + 0.28 * w, y, font, YELLOW);
             }
         }
 
         // Right middle: bars for the gravity, speed and net rate difference, in us per day.
         let bars = [
-            ("gravity", gravity * DAY * 1e6, SKYBLUE),
-            ("speed", speed * DAY * 1e6, ORANGE),
-            ("net", (gravity + speed) * DAY * 1e6, WHITE),
+            ("weaker gravity (GR)", gravity * DAY * 1e6, SKYBLUE),
+            ("orbital speed (SR)", speed * DAY * 1e6, ORANGE),
+            ("total", (gravity + speed) * DAY * 1e6, WHITE),
         ];
-        let (bar_x, bar_w, bar_y, bar_h) = (x, 0.35 * w, 0.33 * h, 0.27 * h);
+        let (bar_x, bar_w, bar_y, bar_h) = (x, 0.35 * w, 0.17 * h + 7.5 * font, 0.25 * h);
         let zero = bar_y + bar_h / 2.0;
         let largest = bars.iter().map(|bar| bar.1.abs()).fold(1e-9, f64::max);
-        draw_text("clock rate vs ground (us per day)", bar_x, bar_y - 6.0, font, GRAY);
+        draw_text("how fast the orbiting clock gains (+) or loses (-), us per day", bar_x, bar_y - 6.0, font, GRAY);
         draw_rectangle_lines(bar_x, bar_y, bar_w, bar_h, 1.0, DARKGRAY);
         draw_line(bar_x, zero, bar_x + bar_w, zero, 1.0, GRAY);
         for (i, (label, value, color)) in bars.into_iter().enumerate() {
@@ -230,8 +275,13 @@ impl Simulation for GpsClocks {
             draw_rectangle(left, zero.min(zero - height), 0.2 * bar_w, height.abs(), color);
             let text_y = if value >= 0.0 { zero - height - 5.0 } else { zero - height + font };
             draw_text(format!("{value:+.1}"), left, text_y, font, color);
-            let label_y = if value >= 0.0 { bar_y + bar_h - 5.0 } else { bar_y + font };
-            draw_text(label, left, label_y, font, GRAY);
+            draw_text(label, left, bar_y + bar_h + 1.2 * font, font, color);
+        }
+
+        let keys = "1-4 GPS / ISS / geostationary / Moon   C factory correction   UP/DOWN speed   R restart";
+        draw_text(keys, 20.0, h - 52.0, font, GRAY);
+        if !gps {
+            return;
         }
 
         // Right bottom: where the receiver thinks it is. The scale zooms to fit the error.
@@ -250,9 +300,11 @@ impl Simulation for GpsClocks {
         draw_line(middle.x, middle.y, fix.x, fix.y, 1.0, RED);
         draw_circle(middle.x, middle.y, 5.0, GREEN);
         draw_circle(fix.x, fix.y, 5.0, RED);
-        draw_text("true position", inset_x + inset + 10.0, middle.y, font, GREEN);
-        draw_text("position fix", inset_x + inset + 10.0, middle.y + 1.3 * font, font, RED);
-        draw_text(format!("circle: {}", distance_text(scale)), inset_x + inset + 10.0, inset_y + inset, font, GRAY);
+        let text_x = inset_x + inset + 10.0;
+        draw_text("where the receiver is (green)", text_x, inset_y + font, font, GREEN);
+        draw_text("and where GPS says it is (red)", text_x, inset_y + 2.2 * font, font, RED);
+        draw_text(format!("off by {}", distance_text(error.abs())), text_x, middle.y + font, 1.3 * font, RED);
+        draw_text(format!("circle radius: {}", distance_text(scale)), text_x, inset_y + inset, font, GRAY);
     }
 
     fn handle_input(&mut self) {
@@ -279,19 +331,17 @@ impl Simulation for GpsClocks {
 
     fn hud(&self) -> Vec<String> {
         let orbit = self.orbit();
-        let (gravity, speed) = orbit.rates();
-        let per_day = |rate: f64| rate * DAY * 1e6;
-        let note = if self.orbit == 0 { "" } else { " (orbit not to scale)" };
-        vec![
-            format!("{}, {:.0} km up{}", orbit.name, (orbit.radius - EARTH_RADIUS) / 1e3, note),
-            format!("elapsed {:.3} days, {}x", self.t / DAY, self.speed),
-            format!("gravity {:+.1} us/day", per_day(gravity)),
-            format!("speed {:+.1} us/day", per_day(speed)),
-            format!("net {:+.1} us/day ({:+.3e})", per_day(gravity + speed), orbit.net_rate()),
-            format!("position error {}", distance_text(self.position_error())),
-            "1-4: GPS ISS GEO Moon  C: correction".to_string(),
-            "UP/DOWN: speed  R: restart".to_string(),
-        ]
+        let note = if self.orbit == 0 { "" } else { " (orbit drawn not to scale)" };
+        let mut lines = vec![format!(
+            "{}, {:.0} km up{}   {:.3} days elapsed, {}x",
+            orbit.name,
+            (orbit.radius - EARTH_RADIUS) / 1e3,
+            note,
+            self.t / DAY,
+            self.speed
+        )];
+        lines.extend(wrap(&self.caption()));
+        lines
     }
 }
 

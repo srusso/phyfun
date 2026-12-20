@@ -2,6 +2,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{draw_labels, label, label_size, Label};
+
 // Units: c = 1. Lengths are in metres and times are in metres of light travel,
 // so a time of 1 m is 3.3356 ns (c = 299 792 458 m/s exactly).
 // Frame S is the platform (or barn); frame S' moves along +x at speed beta relative to S and
@@ -17,14 +19,16 @@ fn gamma(v: f64) -> f64 {
     1.0 / (1.0 - v * v).sqrt()
 }
 
-/// Screen layout, in world units (y up). The top half is the "movie", the bottom half the
-/// Minkowski diagram. The HUD covers the top-left corner, so scenes stay below y = 170.
+/// Screen layout, in world units (y up). The top is the "movie", the bottom the Minkowski
+/// diagram. The HUD (three lines) covers the top of the window, so the movie stays below
+/// y = 250, and the diagram stays clear of the PAUSED text at the bottom.
 const BOUNDS: Rect = Rect { x: -500.0, y: -450.0, w: 1400.0, h: 900.0 };
 const MOVIE_CX: f64 = 200.0;
+const MOVIE_W: f64 = 1250.0;
 const DIAGRAM_CX: f64 = 200.0;
-const DIAGRAM_CY: f64 = -240.0;
+const DIAGRAM_CY: f64 = -185.0;
 const DIAGRAM_W: f64 = 1300.0;
-const DIAGRAM_H: f64 = 380.0;
+const DIAGRAM_H: f64 = 420.0;
 
 /// Real seconds the movie waits at its end before looping.
 const HOLD: f64 = 1.5;
@@ -142,7 +146,11 @@ fn rear_meeting(beta: f64) -> Ev {
     Ev { t, x: beta * t }
 }
 
-const GROUND_Y: f32 = 55.0;
+/// Top of the platform in the movie; the train rides on it.
+const GROUND_Y: f32 = 95.0;
+const TRAIN_HEIGHT: f32 = 44.0;
+/// Top of the movie, where the lightning comes from.
+const SKY_Y: f32 = 245.0;
 
 // ---- Scene 2: barn and pole --------------------------------------------------------------
 
@@ -218,41 +226,66 @@ impl Timeline {
 
 // ---- Minkowski diagram -------------------------------------------------------------------
 
-/// The bottom half of the screen: x horizontal, t vertical, same scale on both so light is at 45 degrees.
+/// The bottom of the screen: x horizontal, t vertical, same scale on both so light is at 45
+/// degrees. It is drawn in the coordinates of the frame the movie is shown in (`view`), so its
+/// "now" line is always horizontal and the other frame's axes are the tilted ones. Everything is
+/// handed to it in S coordinates and boosted here. The box is just big enough for the given
+/// ranges (in view coordinates), centred under the movie.
 struct Diagram {
+    view: Frame,
     scale: f64,
     x_mid: f64,
     t_mid: f64,
+    /// Size of the box in world units.
+    w: f64,
+    h: f64,
 }
 
 const FAR: f64 = 1.0e4;
 
 impl Diagram {
-    /// A view that contains the given ranges.
-    fn new(x_min: f64, x_max: f64, t_min: f64, t_max: f64) -> Self {
+    fn new(view: Frame, x_min: f64, x_max: f64, t_min: f64, t_max: f64) -> Self {
+        let scale = (DIAGRAM_W / (x_max - x_min)).min(DIAGRAM_H / (t_max - t_min));
         Diagram {
-            scale: (DIAGRAM_W / (x_max - x_min)).min(DIAGRAM_H / (t_max - t_min)),
+            view,
+            scale,
             x_mid: 0.5 * (x_min + x_max),
             t_mid: 0.5 * (t_min + t_max),
+            w: scale * (x_max - x_min),
+            h: scale * (t_max - t_min),
         }
     }
 
+    /// A box around `events` (in S), seen from `view`, with `pad` added on every side.
+    fn around(view: Frame, events: &[Ev], pad: f64) -> Self {
+        let seen: Vec<Ev> = events.iter().map(|&e| view.boost(e)).collect();
+        let min = |f: fn(&Ev) -> f64| seen.iter().map(f).fold(f64::MAX, f64::min);
+        let max = |f: fn(&Ev) -> f64| seen.iter().map(f).fold(f64::MIN, f64::max);
+        Diagram::new(view, min(|e| e.x) - pad, max(|e| e.x) + pad, min(|e| e.t) - pad, max(|e| e.t) + 0.5 * pad)
+    }
+
     fn half_x(&self) -> f64 {
-        DIAGRAM_W / self.scale / 2.0
+        self.w / self.scale / 2.0
     }
 
     fn half_t(&self) -> f64 {
-        DIAGRAM_H / self.scale / 2.0
+        self.h / self.scale / 2.0
     }
 
-    fn point(&self, e: Ev) -> Vec2 {
+    /// World position of a point already in view coordinates.
+    fn map(&self, e: Ev) -> Vec2 {
         vec2(
             (DIAGRAM_CX + self.scale * (e.x - self.x_mid)) as f32,
             (DIAGRAM_CY + self.scale * (e.t - self.t_mid)) as f32,
         )
     }
 
-    /// Clips the segment `a`-`b` to the visible region (Liang-Barsky).
+    /// World position of an event given in S.
+    fn point(&self, e: Ev) -> Vec2 {
+        self.map(self.view.boost(e))
+    }
+
+    /// Clips the segment `a`-`b` (view coordinates) to the box (Liang-Barsky).
     fn clip(&self, a: Ev, b: Ev) -> Option<(Ev, Ev)> {
         let (dx, dt) = (b.x - a.x, b.t - a.t);
         let (mut u0, mut u1) = (0.0f64, 1.0f64);
@@ -285,9 +318,10 @@ impl Diagram {
         Some((Ev { t: a.t + u0 * dt, x: a.x + u0 * dx }, Ev { t: a.t + u1 * dt, x: a.x + u1 * dx }))
     }
 
+    /// Draws the segment `a`-`b` (in S) where it is inside the box.
     fn segment(&self, a: Ev, b: Ev, width: f32, color: Color) {
-        if let Some((a, b)) = self.clip(a, b) {
-            let (a, b) = (self.point(a), self.point(b));
+        if let Some((a, b)) = self.clip(self.view.boost(a), self.view.boost(b)) {
+            let (a, b) = (self.map(a), self.map(b));
             draw_line(a.x, a.y, b.x, b.y, width, color);
         }
     }
@@ -298,40 +332,70 @@ impl Diagram {
         self.segment(at(from), at(to), width, color);
     }
 
-    /// The whole line t = beta x + c: a line of simultaneity of the frame moving at beta.
+    /// The whole line t = beta x + c (in S): a line of simultaneity of the frame moving at beta.
     fn simultaneity(&self, beta: f64, c: f64, width: f32, color: Color) {
         let at = |x: f64| Ev { t: beta * x + c, x };
         self.segment(at(-FAR), at(FAR), width, color);
     }
 
     fn dot(&self, e: Ev, radius: f32, color: Color) {
+        let e = self.view.boost(e);
         let inside = (e.x - self.x_mid).abs() <= self.half_x() && (e.t - self.t_mid).abs() <= self.half_t();
         if inside {
-            let p = self.point(e);
+            let p = self.map(e);
             draw_poly(p.x, p.y, 20, radius, 0.0, color);
         }
     }
 
+    /// Labels the line from `a` towards `b` (in S) just outside the box, where it leaves it.
+    fn edge_label(&self, a: Ev, b: Ev, text: impl Into<String>, color: Color, labels: &mut Vec<Label>) {
+        self.edge_label_if(a, b, true, text, color, labels);
+    }
+
+    /// `edge_label`, skipped if the line leaves through the top and `top` is false (to keep two
+    /// steep lines' labels from landing on each other there).
+    fn edge_label_if(&self, a: Ev, b: Ev, top: bool, text: impl Into<String>, color: Color, labels: &mut Vec<Label>) {
+        let Some((_, end)) = self.clip(self.view.boost(a), self.view.boost(b)) else { return };
+        let p = self.map(end);
+        let gap = 12.0;
+        let (offset, align) = if (end.t - (self.t_mid + self.half_t())).abs() < 1e-9 * self.half_t().max(1.0) {
+            if !top {
+                return;
+            }
+            (vec2(0.0, 2.0 * gap), 0.5) // top
+        } else if (end.x - (self.x_mid + self.half_x())).abs() < 1e-9 * self.half_x().max(1.0) {
+            (vec2(gap, 0.0), 0.0) // right
+        } else if (end.x - (self.x_mid - self.half_x())).abs() < 1e-9 * self.half_x().max(1.0) {
+            (vec2(-gap, 0.0), 1.0) // left
+        } else {
+            (vec2(0.0, -2.0 * gap), 0.5) // bottom
+        };
+        label(labels, p + offset, text, color, align);
+    }
+
     /// Frame, S axes, light lines, the tilted S' axes and their calibration ticks
-    /// (on the hyperbolas t^2 - x^2 = (k unit)^2), all in S coordinates.
-    fn draw_axes(&self, beta: f64, unit: f64) {
+    /// (on the hyperbolas t^2 - x^2 = (k unit)^2).
+    fn draw_axes(&self, beta: f64, unit: f64, names: (&str, &str), light: bool, labels: &mut Vec<Label>) {
         let frame = Frame::new(beta);
-        let (x0, x1) = (self.x_mid - self.half_x(), self.x_mid + self.half_x());
-        let (y0, y1) = (self.t_mid - self.half_t(), self.t_mid + self.half_t());
-        let corner = |x: f64, t: f64| self.point(Ev { t, x });
-        let (a, b) = (corner(x0, y0), corner(x1, y1));
+        let (rest_name, moving_name) = names;
+        let (a, b) = (
+            self.map(Ev { t: self.t_mid - self.half_t(), x: self.x_mid - self.half_x() }),
+            self.map(Ev { t: self.t_mid + self.half_t(), x: self.x_mid + self.half_x() }),
+        );
         draw_rectangle(a.x, a.y, b.x - a.x, b.y - a.y, Color::new(0.04, 0.04, 0.06, 1.0));
         draw_rectangle_lines(a.x, a.y, b.x - a.x, b.y - a.y, 2.0, DARKGRAY);
 
         let origin = Ev { t: 0.0, x: 0.0 };
-        let light = Color::new(0.45, 0.45, 0.1, 1.0);
-        self.worldline(origin, 1.0, -FAR, FAR, 1.0, light);
-        self.worldline(origin, -1.0, -FAR, FAR, 1.0, light);
+        if light {
+            let light = Color::new(0.45, 0.45, 0.1, 1.0);
+            self.worldline(origin, 1.0, -FAR, FAR, 1.0, light);
+            self.worldline(origin, -1.0, -FAR, FAR, 1.0, light);
+        }
         // S axes (grey) and S' axes (orange).
-        let grey = Color::new(0.5, 0.5, 0.5, 1.0);
+        let grey = Color::new(0.55, 0.55, 0.55, 1.0);
         self.worldline(origin, 0.0, -FAR, FAR, 1.5, grey);
         self.simultaneity(0.0, 0.0, 1.5, grey);
-        let orange = Color::new(0.8, 0.45, 0.1, 1.0);
+        let orange = Color::new(0.85, 0.5, 0.15, 1.0);
         self.worldline(origin, beta, -FAR, FAR, 1.5, orange);
         self.simultaneity(beta, 0.0, 1.5, orange);
         for k in 1..=60 {
@@ -340,10 +404,16 @@ impl Diagram {
                 let s = sign * s;
                 self.dot(Ev { t: 0.0, x: s }, 2.5, grey);
                 self.dot(Ev { t: s, x: 0.0 }, 2.5, grey);
-                self.dot(Ev { t: frame.gamma * s, x: frame.gamma * beta * s }, 3.5, orange);
-                self.dot(Ev { t: frame.gamma * beta * s, x: frame.gamma * s }, 3.5, orange);
+                self.dot(Ev { t: frame.gamma * s, x: frame.gamma * beta * s }, 2.5, orange);
+                self.dot(Ev { t: frame.gamma * beta * s, x: frame.gamma * s }, 2.5, orange);
             }
         }
+
+        // Axis names where the axes leave the box.
+        self.edge_label(origin, Ev { t: FAR, x: 0.0 }, format!("t {rest_name}"), grey, labels);
+        self.edge_label(origin, Ev { t: 0.0, x: FAR }, format!("x {rest_name}"), grey, labels);
+        self.edge_label(origin, Ev { t: FAR, x: beta * FAR }, format!("t' {moving_name}"), orange, labels);
+        self.edge_label_if(origin, Ev { t: beta * FAR, x: FAR }, false, format!("x' {moving_name}"), orange, labels);
     }
 }
 
@@ -399,7 +469,7 @@ impl Simultaneity {
                 let lo = times.iter().cloned().fold(f64::MAX, f64::min);
                 let hi = times.iter().cloned().fold(f64::MIN, f64::max);
                 let pad = 0.15 * (hi - lo);
-                Timeline { start: lo - pad, end: hi + pad, rate: (hi - lo + 2.0 * pad) / 10.0, slow: None }
+                Timeline { start: lo - pad, end: hi + pad, rate: (hi - lo + 2.0 * pad) / 14.0, slow: None }
             }
             Scene::Barn => {
                 let (exit_shut, exit_open) = door_events(beta, BARN_LEN);
@@ -433,80 +503,148 @@ impl Simultaneity {
 
     fn diagram(&self) -> Diagram {
         let beta = self.beta();
+        let view = self.view();
         match self.scene {
             Scene::Lightning => {
-                let t_rear = rear_meeting(beta).t;
-                Diagram::new(-150.0, 150.0f64.max(1.15 * beta * t_rear), -0.15 * t_rear, 1.1 * t_rear)
+                let events = [front_strike(), rear_strike(), front_meeting(beta), rear_meeting(beta)];
+                Diagram::around(view, &events, 0.5 * STRIKE_X)
             }
-            Scene::Barn => Diagram::new(-6.0, 16.0, -10.0, 10.0),
-            Scene::Clocks => Diagram::new(-1.5, 1.5f64.max(1.1 * beta * CLOCK_SPAN), -0.5, CLOCK_SPAN + 0.5),
+            Scene::Barn => {
+                let (a, b) = door_events(beta, 0.0);
+                let (c, d) = door_events(beta, BARN_LEN);
+                let walls = [0.0, BARN_LEN].map(|x| [Ev { t: -6.0, x }, Ev { t: 6.0, x }]);
+                let events = [a, b, c, d, walls[0][0], walls[0][1], walls[1][0], walls[1][1]];
+                Diagram::around(view, &events, 4.0)
+            }
+            Scene::Clocks => {
+                let origin = Ev { t: 0.0, x: 0.0 };
+                let end = |v: f64| {
+                    let t = view.time_on_line(origin, v, CLOCK_SPAN);
+                    Ev { t, x: v * t }
+                };
+                Diagram::around(view, &[origin, end(0.0), end(beta)], 1.0)
+            }
         }
     }
 
     // ---- Movie drawing --------------------------------------------------------------
 
-    fn draw_lightning(&self) {
+    /// The x range of the lightning movie in the viewing frame: centre and world units per metre.
+    /// It fits the strikes and the train's whole trip in the platform frame, and the train
+    /// (at rest, 200 gamma m long) in the train frame.
+    fn lightning_view(&self) -> (f64, f64) {
+        let beta = self.beta();
+        let (lo, hi) = if self.train_frame {
+            let half = gamma(beta) * STRIKE_X;
+            (-half, half)
+        } else {
+            (-STRIKE_X, beta * rear_meeting(beta).t + STRIKE_X)
+        };
+        let margin = 0.08 * (hi - lo);
+        ((lo + hi) / 2.0, (MOVIE_W / (hi - lo + 2.0 * margin)).min(3.0))
+    }
+
+    fn draw_lightning(&self, labels: &mut Vec<Label>) {
         let beta = self.beta();
         let view = self.view();
         let tau = self.tau;
-        let wx = |x: f64| (MOVIE_CX + x) as f32;
+        let (centre, scale) = self.lightning_view();
+        let wx = |x: f64| (MOVIE_CX + scale * (x - centre)) as f32;
         let (front_color, rear_color) = (RED, SKYBLUE);
+        let dim = |color: Color, alpha: f32| Color::new(color.r, color.g, color.b, alpha);
+        let span = self.timeline().end - self.timeline().start;
 
-        // Ground with tick marks every 50 m of platform; they move in the train frame.
-        draw_line(wx(-700.0), GROUND_Y, wx(700.0), GROUND_Y, 3.0, GRAY);
-        for k in -40..=40 {
-            let x = k as f64 * 50.0 / view.gamma - view.beta * tau;
-            draw_line(wx(x), GROUND_Y - 6.0, wx(x), GROUND_Y, 2.0, GRAY);
-        }
-
-        // Light from each strike: a lit region growing at the speed of light.
-        for (strike, color) in [(front_strike(), front_color), (rear_strike(), rear_color)] {
-            let at = view.boost(strike);
-            if tau >= at.t {
-                let r = tau - at.t;
-                draw_rectangle(wx(at.x - r), GROUND_Y, (2.0 * r) as f32, 70.0, Color::new(color.r, color.g, color.b, 0.15));
-                for side in [-1.0, 1.0] {
-                    let x = wx(at.x + side * r);
-                    draw_line(x, GROUND_Y, x, GROUND_Y + 70.0, 2.0, color);
-                }
-                draw_poly(wx(at.x), GROUND_Y + 8.0, 12, 9.0, 0.0, color);
+        // The platform, with a post every 25 m. In the train frame it slides left, contracted.
+        let left = BOUNDS.x;
+        let right = BOUNDS.x + BOUNDS.w;
+        draw_rectangle(left, GROUND_Y - 10.0, right - left, 10.0, Color::new(0.25, 0.25, 0.28, 1.0));
+        for k in -200..=200 {
+            let x = wx(view.position(Ev { t: 0.0, x: k as f64 * 25.0 }, 0.0, tau));
+            if x > left && x < right {
+                draw_line(x, GROUND_Y - 10.0, x, GROUND_Y - 22.0, 2.0, Color::new(0.4, 0.4, 0.45, 1.0));
             }
-            // The strike site on the ground, marked even before it is hit.
-            let site = view.position(Ev { t: 0.0, x: strike.x }, 0.0, tau);
-            draw_line(wx(site), GROUND_Y, wx(site), GROUND_Y + 14.0, 3.0, color);
         }
+        label(labels, vec2(left + 10.0, GROUND_Y - 38.0), "platform", GRAY, 0.0);
 
         // The train: its middle passes x = 0 at t = 0 in S, and it is 200 gamma m long at rest.
         let u = view.velocity(beta);
         let middle = view.position(Ev { t: 0.0, x: 0.0 }, beta, tau);
         let half = STRIKE_X * gamma(beta) / gamma(u);
-        let (top, bottom) = (GROUND_Y + 50.0, GROUND_Y + 6.0);
-        draw_rectangle_lines(wx(middle - half), bottom, (2.0 * half) as f32, top - bottom, 3.0, ORANGE);
-        // Arrow at the front: the train moves toward +x.
-        let nose = wx(middle + half);
-        draw_triangle(vec2(nose, top), vec2(nose, bottom), vec2(nose + 14.0, 0.5 * (top + bottom)), ORANGE);
+        let (rear_end, front_end) = (wx(middle - half), wx(middle + half));
+        let (bottom, top) = (GROUND_Y + 8.0, GROUND_Y + 8.0 + TRAIN_HEIGHT);
+        draw_rectangle(rear_end, bottom, front_end - rear_end, top - bottom, Color::new(0.3, 0.17, 0.05, 1.0));
+        draw_rectangle_lines(rear_end, bottom, front_end - rear_end, top - bottom, 3.0, ORANGE);
+        // Windows and wheels every 20 m of train (contracted with it), and a nose at the front.
+        let cars = 10;
+        for k in 0..cars {
+            let x = rear_end + (front_end - rear_end) * (k as f32 + 0.5) / cars as f32;
+            let w = 0.5 * (front_end - rear_end) / cars as f32;
+            draw_rectangle(x - w / 2.0, top - 18.0, w, 10.0, Color::new(0.9, 0.8, 0.5, 0.6));
+            draw_circle(x, bottom - 2.0, 5.0, DARKGRAY);
+        }
+        draw_triangle(vec2(front_end, top), vec2(front_end, bottom), vec2(front_end + 18.0, bottom), ORANGE);
+        if !self.train_frame {
+            label(labels, vec2(front_end + 26.0, (bottom + top) / 2.0), format!("{:.2}c", beta), ORANGE, 0.0);
+        }
 
-        // The observer in the middle, with a lamp for each flash that has reached them.
-        let eye = vec2(wx(middle), GROUND_Y + 22.0);
-        draw_poly(eye.x, eye.y, 16, 6.0, 0.0, WHITE);
-        for (meeting, side, color) in [(front_meeting(beta), 1.0f32, front_color), (rear_meeting(beta), -1.0, rear_color)] {
-            let seen = tau >= view.boost(meeting).t;
-            let lamp = vec2(eye.x + side * 12.0 - 5.0, GROUND_Y + 34.0);
-            if seen {
-                draw_rectangle(lamp.x, lamp.y, 10.0, 10.0, color);
-            } else {
-                draw_rectangle_lines(lamp.x, lamp.y, 10.0, 10.0, 2.0, DARKGRAY);
+        // Each strike: a bolt for a moment, a scorch mark left on the platform and on the train's
+        // end, and its light spreading both ways at c.
+        let bolt_time = 0.05 * span;
+        for (strike, color, name, align) in
+            [(front_strike(), front_color, "front strike", 0.0), (rear_strike(), rear_color, "rear strike", 1.0)]
+        {
+            let at = view.boost(strike);
+            let since = tau - at.t;
+            if since < 0.0 {
+                continue;
+            }
+            let x = wx(at.x);
+            if since < bolt_time {
+                let zig = [0.0, 14.0, -10.0, 12.0, -6.0, 0.0];
+                for k in 0..zig.len() - 1 {
+                    let y = |k: usize| SKY_Y - (SKY_Y - top) * k as f32 / (zig.len() - 1) as f32;
+                    draw_line(x + zig[k], y(k), x + zig[k + 1], y(k + 1), 4.0, WHITE);
+                }
+            }
+            let site = wx(view.position(Ev { t: 0.0, x: strike.x }, 0.0, tau));
+            draw_circle(site, GROUND_Y - 5.0, 7.0, color);
+            let side = if strike.x > 0.0 { front_end } else { rear_end };
+            draw_rectangle(side - 4.0, bottom, 8.0, top - bottom, color);
+            label(labels, vec2(x, SKY_Y - 30.0), name, color, align);
+
+            let r = (scale * since) as f32;
+            let (y0, y1) = (bottom, top + 40.0);
+            draw_rectangle(x - r, y0, 2.0 * r, y1 - y0, dim(color, 0.12));
+            for edge in [x - r, x + r] {
+                draw_line(edge, y0, edge, y1, 3.0, color);
             }
         }
+
+        // The observer in the middle of the train, with a lamp for each flash that has reached them.
+        let eye = vec2(wx(middle), bottom + 22.0);
+        draw_circle(eye.x, eye.y + 6.0, 6.0, WHITE);
+        draw_line(eye.x, eye.y, eye.x, eye.y - 14.0, 3.0, WHITE);
+        for (meeting, side, color, name) in
+            [(front_meeting(beta), 1.0f32, front_color, "front"), (rear_meeting(beta), -1.0, rear_color, "rear")]
+        {
+            let lamp = vec2(eye.x + side * 26.0, top + 24.0);
+            if tau >= view.boost(meeting).t {
+                draw_circle(lamp.x, lamp.y, 10.0, color);
+                label(labels, lamp + vec2(side * 16.0, 0.0), format!("saw {name}"), color, if side > 0.0 { 0.0 } else { 1.0 });
+            } else {
+                draw_circle_lines(lamp.x, lamp.y, 10.0, 2.0, GRAY);
+            }
+        }
+        label(labels, vec2(eye.x, top + 52.0), "observer", WHITE, 0.5);
     }
 
-    fn draw_barn(&self) {
+    fn draw_barn(&self, labels: &mut Vec<Label>) {
         let beta = self.beta();
         let view = self.view();
         let tau = self.tau;
         let reference = view.boost(BARN_CENTER).x;
         let wx = |x: f64| (MOVIE_CX + BARN_SCALE * (x - reference)) as f32;
-        let (floor, roof) = (45.0f32, 135.0f32);
+        let (floor, roof) = (110.0f32, 210.0f32);
 
         let barn_middle = view.position(BARN_CENTER, 0.0, tau);
         let barn_half = 0.5 * BARN_LEN / gamma(view.velocity(0.0));
@@ -515,6 +653,8 @@ impl Simultaneity {
 
         draw_line(wx(barn_middle - barn_half), floor, wx(barn_middle + barn_half), floor, 3.0, GRAY);
         draw_line(wx(barn_middle - barn_half), roof, wx(barn_middle + barn_half), roof, 3.0, GRAY);
+        label(labels, vec2(wx(barn_middle), roof + 18.0), format!("barn {:.1} m", 2.0 * barn_half), GRAY, 0.5);
+        label(labels, vec2(wx(pole_middle - pole_half) - 10.0, 0.5 * (floor + roof)), format!("pole {:.1} m", 2.0 * pole_half), ORANGE, 1.0);
 
         draw_rectangle(wx(pole_middle - pole_half), 0.5 * (floor + roof) - 7.0, (2.0 * pole_half * BARN_SCALE) as f32, 14.0, ORANGE);
         let nose = wx(pole_middle + pole_half);
@@ -553,11 +693,14 @@ impl Simultaneity {
         start + CLOCK_SCALE * u * tau
     }
 
-    fn draw_clocks(&self) {
+    fn draw_clocks(&self, labels: &mut Vec<Label>) {
         let tau = self.tau;
         let arm = (2.0 * CLOCK_L * CLOCK_SCALE / 2.0) as f32;
-        let clocks = [(self.clock_velocities()[0], 100.0f32, SKYBLUE), (self.clock_velocities()[1], 20.0, ORANGE)];
-        for (u, bottom, color) in clocks {
+        let clocks = [
+            (self.clock_velocities()[0], 165.0f32, SKYBLUE, "platform clock"),
+            (self.clock_velocities()[1], 85.0, ORANGE, "train clock"),
+        ];
+        for (u, bottom, color, name) in clocks {
             let g = gamma(u);
             let x_now = self.clock_x(u, tau) as f32;
             let height = |tau: f64| bottom + arm * triangle(tau / g / CLOCK_L) as f32;
@@ -587,12 +730,110 @@ impl Simultaneity {
                 );
             }
             draw_poly(x_now, height(tau), 14, 6.0, 0.0, YELLOW);
+            label(labels, vec2(x_now + 34.0, bottom + arm / 2.0), format!("{name}: {} ticks", clock_ticks(u, tau)), color, 0.0);
+        }
+    }
+
+    /// Two lines saying what is happening in the movie right now, and what it means.
+    fn caption(&self) -> [String; 2] {
+        let beta = self.beta();
+        let view = self.view();
+        let tau = self.tau;
+        let has_happened = |e: Ev| tau >= view.boost(e).t;
+        let lines = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        match self.scene {
+            Scene::Lightning => {
+                let struck = (has_happened(front_strike()), has_happened(rear_strike()));
+                let seen = (has_happened(front_meeting(beta)), has_happened(rear_meeting(beta)));
+                let gap = ns(2.0 * gamma(beta) * beta * STRIKE_X);
+                if !self.train_frame {
+                    match (struck.0, seen) {
+                        (false, _) => lines(
+                            "Lightning will hit both ends of the train at the same time.",
+                            "Watch which flash the observer in the middle sees first.",
+                        ),
+                        (true, (false, _)) => lines(
+                            "Both ends were hit at the same moment. The flashes race",
+                            "toward the observer, who is moving toward the front one.",
+                        ),
+                        (true, (true, false)) => lines(
+                            "The front flash reaches the observer first: the train",
+                            "carried them toward it. The rear flash is still catching up.",
+                        ),
+                        (true, (true, true)) => lines(
+                            "The observer saw the front flash first. Press F to see why,",
+                            "for them, the front strike really did happen first.",
+                        ),
+                    }
+                } else {
+                    match (struck, seen) {
+                        ((false, _), _) => lines(
+                            "Train frame: the train is at rest, the platform slides left.",
+                            "The same two lightning strikes are about to happen.",
+                        ),
+                        ((true, false), _) => [
+                            "The FRONT is hit first! In the train frame the strikes".to_string(),
+                            format!("are {gap:.0} ns apart: they are not simultaneous."),
+                        ],
+                        ((true, true), (false, _)) => lines(
+                            "Then the rear is hit. Both flashes cross half the train",
+                            "at the speed of light, so the one that left first wins.",
+                        ),
+                        (_, (true, false)) => lines(
+                            "The front flash arrives first, simply because it left first.",
+                            "The observer concludes: the front was hit before the rear.",
+                        ),
+                        (_, (true, true)) => lines(
+                            "Both frames agree on what the observer saw. They disagree",
+                            "on whether the two strikes happened at the same time.",
+                        ),
+                    }
+                }
+            }
+            Scene::Barn => {
+                let pole_in_barn = POLE_LEN / gamma(beta);
+                let barn_in_pole = BARN_LEN / gamma(beta);
+                let (entrance, exit) = (self.door_shut(0.0), self.door_shut(BARN_LEN));
+                let exit_done = has_happened(door_events(beta, BARN_LEN).1);
+                let entrance_done = has_happened(door_events(beta, 0.0).1);
+                if !self.train_frame {
+                    if entrance && exit {
+                        lines("Both doors are shut at the same moment,", "with the whole pole inside the barn.")
+                    } else if entrance_done {
+                        lines("The doors open again and the pole flies out unharmed.", "Press F to see it from the pole.")
+                    } else {
+                        [
+                            format!("Barn frame: the fast 20 m pole is contracted to {pole_in_barn:.1} m,"),
+                            "short enough to fit in the 10 m barn.".to_string(),
+                        ]
+                    }
+                } else if exit && !entrance {
+                    lines("The exit door shuts first, while the back of the pole", "is still outside, and opens before the front reaches it.")
+                } else if entrance && !exit {
+                    lines("Only now does the entrance shut, behind the pole.", "The exit is already open again.")
+                } else if exit_done && entrance_done {
+                    lines("The pole never touched a door. \"Both shut at once\"", "is true in the barn frame only.")
+                } else {
+                    [
+                        format!("Pole frame: the barn rushes left, contracted to {barn_in_pole:.1} m."),
+                        "The 20 m pole can't fit in it. Watch the doors.".to_string(),
+                    ]
+                }
+            }
+            Scene::Clocks => {
+                let [u_platform, u_train] = self.clock_velocities();
+                let (moving, u) = if self.train_frame { ("platform", u_platform) } else { ("train", u_train) };
+                [
+                    "One tick: light goes up and back between the mirrors.".to_string(),
+                    format!("The moving {moving} clock's light zigzags: {:.2}x slower.", gamma(u)),
+                ]
+            }
         }
     }
 
     // ---- Diagram drawing ------------------------------------------------------------
 
-    fn draw_diagram(&self) {
+    fn draw_diagram(&self, labels: &mut Vec<Label>) {
         let beta = self.beta();
         let view = self.view();
         let tau = self.tau;
@@ -602,21 +843,27 @@ impl Simultaneity {
             Scene::Barn => 5.0,
             Scene::Clocks => 1.0,
         };
-        diagram.draw_axes(beta, unit);
+        let names = if self.scene == Scene::Barn { ("barn", "pole") } else { ("platform", "train") };
+        diagram.draw_axes(beta, unit, names, self.scene != Scene::Lightning, labels);
+        let at = |e: Ev| diagram.point(e);
         let dim = |color: Color| Color::new(color.r, color.g, color.b, 0.35);
 
         match self.scene {
             Scene::Lightning => {
                 let (front, rear) = (front_strike(), rear_strike());
                 let (met_front, met_rear) = (front_meeting(beta), rear_meeting(beta));
-                // Simultaneity lines through the strikes: horizontal in S, tilted in S'.
-                diagram.simultaneity(0.0, 0.0, 1.0, dim(WHITE));
-                for strike in [front, rear] {
-                    diagram.simultaneity(beta, strike.t - beta * strike.x, 1.0, dim(ORANGE));
+                let train = Frame::new(beta);
+                // Both strikes lie on the platform's x axis (t = 0). The train's lines of
+                // simultaneity through them are two different lines: the front strike comes first.
+                for (strike, color) in [(front, RED), (rear, SKYBLUE)] {
+                    let c = strike.t - beta * strike.x;
+                    diagram.simultaneity(beta, c, 1.5, dim(color));
+                    let text = format!("t' = {:+.0} ns", ns(train.boost(strike).t));
+                    diagram.edge_label(strike, Ev { t: beta * FAR + c, x: FAR }, text, color, labels);
                 }
                 // The train's two ends and middle.
                 for x in [-STRIKE_X, STRIKE_X] {
-                    diagram.worldline(Ev { t: 0.0, x }, beta, -FAR, FAR, 1.0, dim(ORANGE));
+                    diagram.worldline(Ev { t: 0.0, x }, beta, -FAR, FAR, 1.0, Color::new(0.85, 0.5, 0.15, 0.25));
                 }
                 diagram.worldline(Ev { t: 0.0, x: 0.0 }, beta, -FAR, FAR, 2.0, ORANGE);
                 // Each flash travels at 45 degrees until the observer meets it.
@@ -628,6 +875,10 @@ impl Simultaneity {
                     diagram.dot(strike, 6.0, color);
                     diagram.dot(meeting, 5.0, if tau >= view.boost(meeting).t { color } else { dim(color) });
                 }
+                label(labels, at(front) + vec2(-8.0, -20.0), "front strike", RED, 1.0);
+                label(labels, at(rear) + vec2(-8.0, -20.0), "rear strike", SKYBLUE, 1.0);
+                label(labels, at(met_front) + vec2(12.0, 0.0), "sees front flash", RED, 0.0);
+                label(labels, at(met_rear) + vec2(12.0, 0.0), "sees rear flash", SKYBLUE, 0.0);
             }
             Scene::Barn => {
                 let w = door_half_window(beta);
@@ -670,6 +921,7 @@ impl Simultaneity {
         // The movie's "now": all events with the viewing frame's time equal to tau.
         let c = view.time_on_line(Ev { t: 0.0, x: 0.0 }, 0.0, tau);
         diagram.simultaneity(view.beta, c, 3.0, LIME);
+        diagram.edge_label(Ev { t: c, x: 0.0 }, Ev { t: -view.beta * FAR + c, x: -FAR }, "now", LIME, labels);
     }
 }
 
@@ -699,12 +951,19 @@ impl Simulation for Simultaneity {
     }
 
     fn draw(&self) {
+        let mut labels = Vec::new();
         match self.scene {
-            Scene::Lightning => self.draw_lightning(),
-            Scene::Barn => self.draw_barn(),
-            Scene::Clocks => self.draw_clocks(),
+            Scene::Lightning => self.draw_lightning(&mut labels),
+            Scene::Barn => self.draw_barn(&mut labels),
+            Scene::Clocks => self.draw_clocks(&mut labels),
         }
-        self.draw_diagram();
+        self.draw_diagram(&mut labels);
+
+        // Text goes on top, in pixels: the world camera is flipped and would mirror it.
+        draw_labels(BOUNDS, &labels);
+        let keys = "1-3 scene   UP/DOWN speed   F switch frame";
+        let width = measure_text(keys, None, label_size() as u16, 1.0).width;
+        draw_text(keys, screen_width() - width - 20.0, 28.0, label_size(), GRAY);
     }
 
     fn handle_input(&mut self) {
@@ -736,63 +995,14 @@ impl Simulation for Simultaneity {
 
     fn hud(&self) -> Vec<String> {
         let beta = self.beta();
-        let train = Frame::new(beta);
-        let mut lines = vec![
-            format!("{}   beta {:.2}  gamma {:.2}", self.scene.name(), beta, train.gamma),
-            format!("view: {}   t = {:.0} ns", self.view_name(), ns(self.tau)),
-        ];
-        match self.scene {
-            Scene::Lightning => {
-                for (name, strike) in [("front", front_strike()), ("rear", rear_strike())] {
-                    lines.push(format!(
-                        "{name} strike: t {:.0} ns, t' {:+.0} ns",
-                        ns(strike.t),
-                        ns(train.boost(strike).t)
-                    ));
-                }
-                lines.push(format!(
-                    "observer meets front flash at {:.0} ns,",
-                    ns(front_meeting(beta).t)
-                ));
-                lines.push(format!("rear flash at {:.0} ns (platform time)", ns(rear_meeting(beta).t)));
-            }
-            Scene::Barn => {
-                let (exit_shut, _) = door_events(beta, BARN_LEN);
-                let (entrance_shut, _) = door_events(beta, 0.0);
-                lines.push(format!(
-                    "pole 20 m, in barn frame {:.1} m (barn 10 m)",
-                    POLE_LEN / train.gamma
-                ));
-                lines.push(format!("barn 10 m, in pole frame {:.1} m", BARN_LEN / train.gamma));
-                let state = |x: f64| if self.door_shut(x) { "SHUT" } else { "open" };
-                lines.push(format!(
-                    "doors: entrance {}, exit {}",
-                    state(0.0),
-                    state(BARN_LEN)
-                ));
-                lines.push(format!(
-                    "pole frame: exit shuts {:.0} ns before entrance",
-                    ns(train.boost(entrance_shut).t - train.boost(exit_shut).t)
-                ));
-            }
-            Scene::Clocks => {
-                let [u_platform, u_train] = self.clock_velocities();
-                lines.push(format!(
-                    "blue clock (platform): {} ticks",
-                    clock_ticks(u_platform, self.tau)
-                ));
-                lines.push(format!(
-                    "orange clock (train): {} ticks",
-                    clock_ticks(u_train, self.tau)
-                ));
-                let moving = if self.train_frame { "blue" } else { "orange" };
-                lines.push(format!(
-                    "{moving} clock moves: its ticks take {:.2}x longer",
-                    gamma(if self.train_frame { u_platform } else { u_train })
-                ));
-            }
-        }
-        lines.push("1-3 scene  UP/DOWN beta  F frame".to_string());
+        let mut lines = vec![format!(
+            "{}   v = {:.2}c  gamma {:.2}   {}",
+            self.scene.name(),
+            beta,
+            gamma(beta),
+            self.view_name()
+        )];
+        lines.extend(self.caption());
         lines
     }
 }

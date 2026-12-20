@@ -8,3 +8,8 @@ macroquad = "0.4"
 
 [profile.dev]
 opt-level = 3
+
+# macroquad 0.4.16 with a fix to its font atlas (see vendor/macroquad/src/text/atlas.rs):
+# without it the atlas can grow without limit and all text vanishes.
+[patch.crates-io]
+macroquad = { path = "vendor/macroquad" }

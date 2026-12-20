@@ -3,6 +3,8 @@ use macroquad::rand::RandGenerator;
 
 use crate::simulation::Simulation;
 
+use super::text::{draw_label_px, draw_labels, label, wrap, Label};
+
 // Units: SI (metres, seconds). Drawing is in kilometres.
 
 /// Speed of light, m/s (exact).
@@ -36,7 +38,7 @@ const FLASH: f64 = 2e-6;
 const BINS: usize = 40;
 
 /// Width of the histogram on screen, km.
-const HIST_WIDTH: f32 = 14.0;
+const HIST_WIDTH: f32 = 12.0;
 const HIST_X: f32 = 9.0;
 
 /// How a muon's story ends.
@@ -245,7 +247,7 @@ impl Muons {
         }
     }
 
-    fn draw_histogram(&self) {
+    fn draw_histogram(&self, labels: &mut Vec<Label>) {
         let ground = self.setup.ground as f32 / 1000.0;
         let width = (BIRTH_MAX as f32 / 1000.0 - ground) / BINS as f32;
         let counts = self.histogram();
@@ -269,6 +271,80 @@ impl Muons {
         draw_rectangle(HIST_X, y, fraction * HIST_WIDTH, 0.8, GREEN);
         let predicted = self.setup.passing(self.setup.ground) as f32;
         draw_line(HIST_X + predicted * HIST_WIDTH, y - 0.2, HIST_X + predicted * HIST_WIDTH, y + 1.0, 0.08, WHITE);
+        draw_rectangle_lines(HIST_X, y, HIST_WIDTH, 0.8, 0.04, GRAY);
+
+        let top = BIRTH_MAX as f32 / 1000.0;
+        label(labels, vec2(HIST_X, top + 0.9), "where the muons decayed (orange), and the prediction (white)", LIGHTGRAY, 0.0);
+        label(
+            labels,
+            vec2(HIST_X, y - 0.9),
+            format!(
+                "reached the ground: {:.0}% so far (green), {:.0}% predicted (white tick)",
+                100.0 * fraction,
+                100.0 * predicted
+            ),
+            LIGHTGRAY,
+            0.0,
+        );
+    }
+
+    /// What is going on, in words, with the live numbers.
+    fn caption(&self) -> String {
+        let setup = &self.setup;
+        let (produced, reached, _) = self.counts();
+        let percent = 100.0 * reached as f64 / produced.max(1) as f64;
+        let predicted = 100.0 * setup.passing(setup.ground);
+        let life_us = setup.factor() * TAU0 * 1e6;
+        let done = self.t >= self.end_time() - FLASH;
+        let mut text = if self.t == 0.0 {
+            "Cosmic rays hitting the upper atmosphere make muons 10 to 20 km up. A muon lives 2.2 \
+             microseconds on average: even at the speed of light that is only 0.66 km. \
+             Press SPACE to let 2000 of them fall."
+                .to_string()
+        } else if self.muon_view && setup.relativistic {
+            format!(
+                "The muon's own view: its clock runs normally (2.2 us on average), but the \
+                 atmosphere rushing up at it is contracted {:.0}x, so 15 km of air is only {:.2} km \
+                 thick. Same survivors, different explanation.",
+                setup.factor(),
+                15.0 / setup.factor()
+            )
+        } else if self.muon_view {
+            "The muon's own view without relativity: no contraction, the ground is still 10 to \
+             20 km away and rushes up far too slowly. Almost every muon decays first."
+                .to_string()
+        } else if setup.relativistic {
+            format!(
+                "Falling at {:.5}c, each muon's clock runs {:.0}x slow: it lives {:.0} us on average \
+                 in our frame and gets {:.1} km before decaying. {:.0}% have reached the ground so far \
+                 ({:.0}% predicted).",
+                setup.beta(),
+                setup.factor(),
+                life_us,
+                setup.decay_length() / 1000.0,
+                percent,
+                predicted
+            )
+        } else {
+            "Without time dilation (R) a muon lives 2.2 us and covers only 0.66 km on average: \
+             almost all decay high up (orange bars), and practically none reach the ground."
+                .to_string()
+        };
+        if done {
+            text.push_str(&format!(
+                " Done: {percent:.1}% reached the ground. Try R (time dilation on/off), F (the muon's \
+                 view) or UP/DOWN (energy)."
+            ));
+        }
+        if setup.ground > 0.0 && !self.muon_view {
+            let sea_level = Setup { ground: 0.0, ..*setup };
+            text.push_str(&format!(
+                " Mountain top, 1910 m, like Frisch and Smith (1963): they compared the rate here \
+                 with sea level ({:.0}% predicted there).",
+                100.0 * sea_level.passing(0.0)
+            ));
+        }
+        text
     }
 }
 
@@ -286,7 +362,8 @@ impl Simulation for Muons {
 
     fn world_bounds(&self) -> Rect {
         let k = self.zoom() as f32;
-        Rect::new(-10.0 * k, -3.0 * k, 36.0 * k, 24.0 * k)
+        // Room above 20 km for the HUD, and below the ground for the survivors' bar.
+        Rect::new(-10.0 * k, -3.0 * k, 36.0 * k, 28.0 * k)
     }
 
     fn dt(&self) -> f64 {
@@ -334,7 +411,8 @@ impl Simulation for Muons {
         // Muon view heights are measured from the ground's starting position and contracted.
         let reference = if self.muon_view { ground } else { 0.0 };
         let to_y = |altitude: f64| ((altitude - reference) / 1000.0 * k as f64) as f32;
-        let right = bounds.x + bounds.w;
+        // A wide window shows more than `bounds`: draw the ground across all of it.
+        let (left, right) = (bounds.x - bounds.w, bounds.x + 2.0 * bounds.w);
 
         // Ground: in the lab it stays put; in the muon frame it rises at beta c.
         let ground_y = if self.muon_view {
@@ -343,25 +421,44 @@ impl Simulation for Muons {
             to_y(ground)
         };
         let earth = Color::new(0.35, 0.25, 0.15, 1.0);
-        draw_rectangle(bounds.x, bounds.y, bounds.w, ground_y - bounds.y, earth);
+        draw_rectangle(left, bounds.y, right - left, ground_y - bounds.y, earth);
         if !self.muon_view && ground > 0.0 {
             // A mountain peak on which the detector sits, over sea level.
             let top = to_y(ground);
             draw_triangle(vec2(-9.0, 0.0), vec2(-4.5, top), vec2(-4.5, 0.0), earth);
             draw_rectangle(-4.5, 0.0, 9.0, top, earth);
             draw_triangle(vec2(4.5, 0.0), vec2(4.5, top), vec2(9.0, 0.0), earth);
-            draw_rectangle(bounds.x, bounds.y, bounds.w, -bounds.y, earth);
+            draw_rectangle(left, bounds.y, right - left, -bounds.y, earth);
         }
-        draw_line(bounds.x, ground_y, right, ground_y, 0.08 * k, GREEN);
+        draw_line(left, ground_y, right, ground_y, 0.08 * k, GREEN);
 
-        // Altitude ruler every km (every 5 km longer). In the muon view it is contracted.
+        // Altitude ruler every km (every 5 km longer and labelled). In the muon view it is contracted.
+        let mut labels = Vec::new();
         let first = (ground / 1000.0).ceil() as i32;
         for km in first..=20 {
             let y = to_y(km as f64 * 1000.0);
             let length = if km % 5 == 0 { 1.2 } else { 0.6 };
             draw_line(-5.0 * k, y, (-5.0 + length) * k, y, 0.04 * k, GRAY);
+            if km % 5 == 0 {
+                // In the muon's view the heights are contracted: label them as it measures them.
+                let text = if self.muon_view {
+                    format!("{:.2} km", km as f64 / self.setup.factor())
+                } else {
+                    format!("{km} km")
+                };
+                label(&mut labels, vec2(-5.3 * k, y), text, GRAY, 1.0);
+            }
         }
         draw_line(-5.0 * k, to_y(ground), -5.0 * k, to_y(BIRTH_MAX), 0.04 * k, GRAY);
+        // The band where muons are born.
+        let (low, high) = (to_y(BIRTH_MIN), to_y(BIRTH_MAX));
+        draw_rectangle(-4.6 * k, low, 9.2 * k, high - low, Color::new(0.3, 0.3, 0.6, 0.12));
+        let band = if self.muon_view {
+            format!("the muons start here: 10 to 20 km of air, contracted {:.0}x", self.setup.factor())
+        } else {
+            "muons are born in this band, 10 to 20 km up".to_string()
+        };
+        label(&mut labels, vec2(0.0, high + 0.5 * k), band, LIGHTGRAY, 0.5);
 
         // Muons.
         for (i, muon) in self.muons.iter().enumerate() {
@@ -376,10 +473,10 @@ impl Simulation for Muons {
                 } else {
                     to_y(muon.h - self.setup.beta() * C * (self.t - muon.birth))
                 };
-                draw_circle(x, y, 0.12 * k, WHITE);
+                draw_circle(x, y, 0.07 * k, WHITE);
             } else if fate.reached {
                 // Lies on the ground (carried up with it in the muon view).
-                draw_circle(x, ground_y, 0.1 * k, GREEN);
+                draw_circle(x, ground_y, 0.07 * k, GREEN);
             } else if self.t < fate.end + FLASH {
                 let y = to_y(if self.muon_view { ground + fate.alt * self.setup.factor() } else { fate.alt });
                 self.draw_flash(i, vec2(x, y), self.t - fate.end);
@@ -387,47 +484,24 @@ impl Simulation for Muons {
         }
 
         if !self.muon_view {
-            self.draw_histogram();
+            self.draw_histogram(&mut labels);
         }
+        draw_labels(bounds, &labels);
+        let keys = "R time dilation on/off   UP/DOWN energy   F muon's view   1 sea level  2 mountain   N new muons";
+        draw_label_px(vec2(20.0, screen_height() - 52.0), keys, GRAY, 0.0);
     }
 
     fn hud(&self) -> Vec<String> {
         let setup = &self.setup;
-        let (produced, reached, decayed) = self.counts();
-        let place = if setup.ground > 0.0 { "mountain top, 1910 m" } else { "sea level" };
-        let mode = if setup.relativistic { "relativistic" } else { "classical (no time dilation)" };
-        let view = if self.muon_view {
-            format!("MUON frame: atmosphere contracted {:.1}x, ground rises at beta c", setup.factor())
-        } else {
-            "LAB frame: muon clocks run slow".to_string()
-        };
-        let mut lines = vec![
-            format!("{mode}, E = {} GeV, ground: {place}", setup.energy),
-            format!("gamma {:.1}, beta {:.5}", setup.gamma(), setup.beta()),
-            format!(
-                "decay length {:.2} km (c tau0 = {:.3} km)",
-                setup.decay_length() / 1000.0,
-                C * TAU0 / 1000.0
-            ),
-            view,
-            format!("produced {produced}, decayed {decayed}, reached ground {reached}"),
-            format!(
-                "reached {:.1}%, predicted {:.1}%",
-                100.0 * reached as f64 / produced.max(1) as f64,
-                100.0 * setup.passing(setup.ground)
-            ),
-        ];
-        if setup.ground > 0.0 {
-            let sea_level = Setup { ground: 0.0, ..*setup };
-            lines.push(format!(
-                "predicted at sea level instead: {:.1}% (Frisch-Smith ratio {:.2})",
-                100.0 * sea_level.passing(0.0),
-                sea_level.passing(0.0) / setup.passing(setup.ground)
-            ));
-        }
-        lines.push(format!("t = {:.1} us", self.t * 1e6));
-        lines.push("R relativity | UP/DOWN energy | F muon frame | 1/2 sea level/mountain | N new sample".to_string());
-        lines.push("bars: decays by altitude (line = prediction); green bar: % reaching ground".to_string());
+        let mut lines = vec![format!(
+            "{} GeV muons, {}, {}   gamma {:.1}   t = {:.1} us",
+            setup.energy,
+            if setup.relativistic { "with time dilation" } else { "WITHOUT time dilation" },
+            if self.muon_view { "muon's view" } else { "our view" },
+            setup.gamma(),
+            self.t * 1e6
+        )];
+        lines.extend(wrap(&self.caption()));
         lines
     }
 }

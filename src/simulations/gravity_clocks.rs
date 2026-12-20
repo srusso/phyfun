@@ -4,6 +4,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{label_size, wrap};
+
 // Units: SI (metres, seconds). A static clock at radius r in the Schwarzschild exterior ticks at
 // d tau / dt = sqrt(1 - r_s / r) against a far-away clock, with r_s = 2 G M / c^2.
 
@@ -290,6 +292,47 @@ impl GravityClocks {
     fn scene(&self) -> &Scene {
         &self.scenes[self.scene]
     }
+
+    /// What the scene shows, in words.
+    fn caption(&self) -> String {
+        let scene = self.scene();
+        let lowest = scene.deficit(0);
+        let per_day = time_text(lowest * 86_400.0).trim_start_matches('+').to_string();
+        let general = "Clocks hover at different heights. The deeper a clock sits in gravity, the slower it \
+                       ticks compared with the clock far away (top). Each clock sends a light pulse 4 times \
+                       per tick of its own; the pulses climb out, and the far observer receives them \
+                       spread out and redder.";
+        let specific = match self.scene {
+            0 => format!(
+                "On Earth the effect is tiny: a clock on the ground loses {per_day} per day against \
+                 one far away. The dials exaggerate it {:.0e} times. GPS has to correct for it.",
+                scene.exaggeration()
+            ),
+            1 => format!(
+                "On the Sun's surface clocks lose {per_day} per day. The redshift of sunlight from this \
+                 effect (z = {:.1e}) has been measured in the solar spectrum.",
+                lowest / scene.rate(0)
+            ),
+            2 => format!(
+                "Sirius B packs the Sun's mass into an Earth-sized ball. Light from its surface is \
+                 redshifted by z = {:.1e}, like a recession at {:.0} km/s: measured by Hubble.",
+                lowest / scene.rate(0),
+                C * lowest / scene.rate(0) / 1e3
+            ),
+            3 => format!(
+                "A neutron star's surface clock runs {:.0}% slow: no exaggeration is needed any more.",
+                100.0 * lowest
+            ),
+            _ => format!(
+                "Near a black hole's horizon clocks almost stop: at 1.01 r_s a clock ticks only {:.3} times \
+                 as fast as the far one, and its pulses arrive ever further apart. At the horizon the \
+                 rate would be zero.",
+                scene.rate(0)
+            ),
+        };
+        let start = if self.t == 0.0 { " Press SPACE to start." } else { "" };
+        format!("{general} {specific}{start}")
+    }
 }
 
 /// A time in readable units with sign, from ps to s.
@@ -381,11 +424,12 @@ impl Simulation for GravityClocks {
         let radii = scene.radii();
         let n = scene.clock_count();
         let exaggeration = scene.exaggeration();
-        let font = 14.0 * h / 600.0;
+        let font = label_size();
 
         // The ladder: rung i (0 = lowest) at y_low - i * gap, the far observer at the top.
-        let (axis_x, dial_x) = (0.75 * w, 0.66 * w);
-        let (y_low, y_top) = (0.80 * h, 0.07 * h);
+        // The top is kept clear for the HUD.
+        let (axis_x, dial_x) = (0.52 * w, 0.44 * w);
+        let (y_low, y_top) = (0.80 * h, 0.22 * h);
         let gap = (y_low - y_top) / n as f32;
         let y_of = |position: f64| y_low - position as f32 * gap;
         let dial_radius = (0.04 * h).min(0.4 * gap);
@@ -401,7 +445,7 @@ impl Simulation for GravityClocks {
         } else {
             format!("{}, radius {:.3e} m", scene.name, scene.body_radius)
         };
-        draw_text(&body_label, axis_x - 0.30 * w, 0.985 * h, font, label_color);
+        draw_text(&body_label, axis_x + body_radius + 20.0, 0.97 * h, font, label_color);
 
         draw_line(axis_x, y_low, axis_x, y_top, 1.0, DARKGRAY);
 
@@ -422,12 +466,11 @@ impl Simulation for GravityClocks {
             let center = vec2(dial_x, y);
             let far_turns = self.t / TURN;
             draw_line(dial_x + dial_radius, y, axis_x - 0.04 * h, y, 1.0, DARKGRAY);
-            let text_x = 0.775 * w;
+            let text_x = axis_x + 0.04 * w;
             if i == n {
                 draw_dial(center, dial_radius, far_turns, far_turns, WHITE);
-                draw_text("far away", text_x, y - 0.4 * font, font, WHITE);
-                draw_text("rate 1 (reference)", text_x, y + 0.9 * font, font, GRAY);
-                draw_text("receives the pulses", text_x, y + 2.2 * font, font, GRAY);
+                draw_text("far away (the reference clock)", text_x, y - 0.4 * font, font, WHITE);
+                draw_text("receives everyone's pulses", text_x, y + 0.9 * font, font, GRAY);
                 continue;
             }
             let deficit = scene.deficit(i);
@@ -436,32 +479,49 @@ impl Simulation for GravityClocks {
             let color = shift_color(1.5 * exaggeration * deficit);
             draw_dial(center, dial_radius, far_turns, shown_turns, color);
             let lag = self.t * deficit;
+            let slow = if deficit < 0.01 {
+                format!("loses {} per day", time_text(deficit * 86_400.0).trim_start_matches('+'))
+            } else {
+                format!("runs {:.1}% slow", 100.0 * deficit)
+            };
+            // Deep red is hard to read as text: mix some grey in.
+            let text_color = Color::new(0.5 * color.r + 0.35, 0.5 * color.g + 0.3, 0.5 * color.b + 0.3, 1.0);
             let mut lines = vec![
-                (scene.rungs[i].label.to_string(), WHITE),
-                (format!("rate {}", rate_text(deficit)), color),
-                (format!("lag {}", time_text(-lag)), color),
+                (format!("{}   ticks at {}", scene.rungs[i].label, rate_text(deficit)), WHITE),
+                (format!("{slow}; behind by {} now", time_text(lag).trim_start_matches('+')), text_color),
                 (
-                    format!("z {} sent {} got {}", number_text(deficit / scene.rate(i)), scene.sent(i, self.t), scene.received(i, self.t)),
+                    format!(
+                        "pulses: sent {}, received {}, redshift z = {}",
+                        scene.sent(i, self.t),
+                        scene.received(i, self.t),
+                        number_text(deficit / scene.rate(i))
+                    ),
                     GRAY,
                 ),
             ];
             if self.show_acceleration {
-                lines.push((format!("hover {} g", acceleration_text(scene.hover_acceleration(i) / G0)), ORANGE));
+                lines.push((format!("rockets needed to hover: {} g", acceleration_text(scene.hover_acceleration(i) / G0)), ORANGE));
             }
             for (line, (text, text_color)) in lines.into_iter().enumerate() {
                 draw_text(&text, text_x, y - 0.4 * font + 1.3 * font * line as f32, font, text_color);
             }
         }
 
-        // Notes on what is exaggerated and what is real.
+        // How to read the picture: what is exaggerated and what is real.
         let notes = [
-            "coloured hand: the clock. grey hand: the far-away clock".to_string(),
+            "HOW TO READ IT".to_string(),
+            "coloured hand: this clock".to_string(),
+            "grey hand: where the far clock is".to_string(),
             format!("hand lag and pulse redness: {}", exaggeration_text(exaggeration)),
-            format!("lag, rate, z: true values. light speed in the drawing: x{:.2e} of real", scene.drawn_light_speed() / C),
+            "the numbers are the true values".to_string(),
+            format!("light in the drawing: x{:.1e} real speed", scene.drawn_light_speed() / C),
         ];
         for (line, note) in notes.iter().enumerate() {
-            draw_text(note, 20.0, h - 85.0 * h / 600.0 + 1.3 * font * line as f32, font, GRAY);
+            let color = if line == 0 { LIGHTGRAY } else { GRAY };
+            draw_text(note, 20.0, 0.4 * h + 1.4 * font * line as f32, font, color);
         }
+        let keys = "1-5 Earth / Sun / white dwarf / neutron star / black hole   UP/DOWN speed   H hover force   R restart";
+        draw_text(keys, 20.0, h - 52.0, font, GRAY);
     }
 
     fn handle_input(&mut self) {
@@ -488,16 +548,15 @@ impl Simulation for GravityClocks {
 
     fn hud(&self) -> Vec<String> {
         let scene = self.scene();
-        let lowest = scene.deficit(0);
-        vec![
-            format!("{}/5 {}", self.scene + 1, scene.name),
-            format!("far time {:.1} s, {}x", self.t, self.speed),
-            format!("lowest clock rate {}", rate_text(lowest)),
-            format!("lowest clock lag {}", time_text(-self.t * lowest)),
-            format!("hands/colour {}", exaggeration_text(scene.exaggeration())),
-            "1-5 scene  UP/DOWN speed".to_string(),
-            "H hover g  R restart".to_string(),
-        ]
+        let mut lines = vec![format!(
+            "{}/5 {}   far clock: {:.1} s, playback {}x",
+            self.scene + 1,
+            scene.name,
+            self.t,
+            self.speed
+        )];
+        lines.extend(wrap(&self.caption()));
+        lines
     }
 }
 

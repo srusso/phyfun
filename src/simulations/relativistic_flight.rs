@@ -4,6 +4,8 @@ use macroquad::prelude::*;
 
 use crate::simulation::Simulation;
 
+use super::text::{draw_label_px, draw_labels, label, wrap, Label};
+
 // Units: c = 1, lengths in light-seconds, times in seconds. The scene is static in its own
 // frame S; the ship flies along +z through it with speed beta. Ship-frame axes: x right, y up,
 // z forward (the direction of motion). Everything on screen is what the ship's eye sees.
@@ -55,9 +57,9 @@ enum Scene {
 impl Scene {
     fn name(self) -> &'static str {
         match self {
-            Scene::Starfield => "starfield",
-            Scene::Lattice => "cube lattice",
-            Scene::Passing => "passing cube and sphere",
+            Scene::Starfield => "1 Starfield",
+            Scene::Lattice => "2 Cube lattice",
+            Scene::Passing => "3 Passing cube and sphere",
         }
     }
 }
@@ -375,14 +377,17 @@ impl RelativisticFlight {
     }
 
     /// Marks the direction of motion and, in relativistic mode, the cone holding half the sky.
-    fn draw_guides(&self) {
+    fn draw_guides(&self, labels: &mut Vec<Label>) {
         let guide = Color::new(0.35, 0.35, 0.35, 1.0);
+        let text = Color::new(0.6, 0.6, 0.6, 1.0);
         if let Some(pos) = self.to_screen(dvec3(0.0, 0.0, 1.0)) {
             draw_circle_lines(pos.x, pos.y, 0.03, 0.003, guide);
             draw_circle(pos.x, pos.y, 0.006, guide);
+            label(labels, pos + vec2(0.0, -0.06), "direction of travel", text, 0.5);
         }
         if let Some(pos) = self.to_screen(dvec3(0.0, 0.0, -1.0)) {
             draw_circle_lines(pos.x, pos.y, 0.03, 0.003, guide);
+            label(labels, pos + vec2(0.0, -0.06), "straight behind", text, 0.5);
         }
         if self.relativistic && self.beta() > 0.0 {
             // Half the sky (by solid angle) is within cos t' = beta of the direction of motion.
@@ -398,7 +403,86 @@ impl RelativisticFlight {
                     draw_line(a.x, a.y, b.x, b.y, 0.002, Color::new(0.25, 0.25, 0.3, 1.0));
                 }
             }
+            // Label the ring at its lowest visible point.
+            if let Some(low) = ring.iter().flatten().min_by(|a, b| a.y.total_cmp(&b.y))
+                && low.y > -0.95
+            {
+                label(labels, *low + vec2(0.0, -0.05), "half of all stars are inside this ring", text, 0.5);
+            }
         }
+    }
+
+    /// What the view shows right now, in words.
+    fn caption(&self) -> String {
+        let beta = self.beta();
+        let ahead = doppler(dvec3(0.0, 0.0, 1.0), beta);
+        let behind = doppler(dvec3(0.0, 0.0, -1.0), beta);
+        let text = if !self.relativistic {
+            "Classical view (R): drawn as if light didn't care how fast you go, with no aberration, \
+             Doppler shift or brightening. A real ship would never see this."
+        } else {
+            match self.scene {
+                Scene::Starfield if self.looking_back && beta > 0.3 => {
+                    return format!(
+                        "Looking back: the stars have fled toward the front of the sky. The few left \
+                         behind are dimmed and reddened, their light stretched {:.1}x.",
+                        1.0 / behind
+                    );
+                }
+                Scene::Starfield if beta < 0.02 => {
+                    "The ordinary night sky, seen from rest. Hold UP to accelerate toward the small \
+                     ring in the middle."
+                }
+                Scene::Starfield if beta < 0.5 => {
+                    "Starlight from ahead now arrives bluer and brighter, and the stars slide toward \
+                     the direction you are flying in (aberration)."
+                }
+                Scene::Starfield if beta < 0.9 => {
+                    return format!(
+                        "The stars crowd forward: half of the whole sky now fits inside the faint ring, \
+                         {:.0} degrees from the centre, its light {:.1}x bluer. Press B to look back.",
+                        beta.acos().to_degrees(),
+                        ahead
+                    );
+                }
+                Scene::Starfield if beta < 0.99 => {
+                    "Nearly every star now appears ahead of you, blue and blinding. Behind you the sky \
+                     is dark and red: light from there barely catches up."
+                }
+                Scene::Starfield => {
+                    "The whole universe is squeezed into a small bright patch ahead. Look back (B): \
+                     almost nothing is left there."
+                }
+                Scene::Lattice if beta < 0.02 => {
+                    "A lattice of cubes at rest around you. Hold UP to fly down the corridor between them."
+                }
+                Scene::Lattice if beta < 0.7 => {
+                    "The cubes look bent and turned, not squashed: you see light that left their far \
+                     sides earlier. Straight edges curve because every direction is aberrated."
+                }
+                Scene::Lattice => {
+                    "At this speed even cubes behind you appear in front, pulled forward by aberration, \
+                     and the corridor ahead glows blue."
+                }
+                Scene::Passing if beta < 0.02 => {
+                    "A cube and a sphere wait ahead of you, either side of your path. Hold UP to fly \
+                     past them."
+                }
+                Scene::Passing if self.ship_z < -4.0 => {
+                    "Approaching a cube (right) and a sphere (left). Watch the cube as it goes by: \
+                     it will look turned rather than shortened."
+                }
+                Scene::Passing if self.ship_z < 4.0 => {
+                    "Passing: the cube looks turned, showing a face that should be hidden, rather \
+                     than shortened (Terrell rotation). The sphere still looks round."
+                }
+                Scene::Passing => {
+                    "They are behind you now, yet aberration still shows them ahead, pulled toward \
+                     the direction of travel."
+                }
+            }
+        };
+        text.to_string()
     }
 }
 
@@ -449,7 +533,25 @@ impl Simulation for RelativisticFlight {
                 self.draw_sphere(dvec3(-PASS_OFFSET, 0.0, 0.0) - ship, SPHERE_RADIUS, 2.0);
             }
         }
-        self.draw_guides();
+        let mut labels = Vec::new();
+        self.draw_guides(&mut labels);
+        if self.scene == Scene::Passing {
+            // Names beside each object, on its outer side so the two don't overlap far away.
+            for (name, x, side) in [("cube", PASS_OFFSET, 1.0f32), ("sphere", -PASS_OFFSET, -1.0)] {
+                let rel = dvec3(x + side as f64 * 1.4, 0.0, 0.0) - ship;
+                if let Some(pos) = self.to_screen(self.see(rel.normalize()).0) {
+                    label(&mut labels, pos + vec2(side * 0.03, 0.0), name, GRAY, if side > 0.0 { 0.0 } else { 1.0 });
+                }
+            }
+        }
+
+        draw_labels(self.world_bounds(), &labels);
+        let keys = "1-3 scene  UP/DOWN speed  0 stop  LEFT/RIGHT turn  B back  R classical";
+        draw_label_px(vec2(20.0, screen_height() - 52.0), keys, GRAY, 0.0);
+        if self.scene != Scene::Starfield {
+            let clocks = format!("time outside {:.1} s   on the ship's clock {:.1} s", self.t, self.tau);
+            draw_label_px(vec2(screen_width() - 20.0, screen_height() - 78.0), &clocks, GRAY, 1.0);
+        }
     }
 
     fn handle_input(&mut self) {
@@ -486,22 +588,14 @@ impl Simulation for RelativisticFlight {
 
     fn hud(&self) -> Vec<String> {
         let beta = self.beta();
-        let mut lines = vec![
-            format!(
-                "1 stars  2 lattice  3 passing   {}   {}",
-                self.scene.name(),
-                if self.relativistic { "relativistic (R)" } else { "classical (R)" }
-            ),
-            format!("beta = {} (hold UP/DOWN, 0 stop)   gamma = {:.2}", format_beta(beta), self.rapidity.cosh()),
-            format!(
-                "Doppler ahead x{:.2}  behind x{:.3}   {}",
-                doppler(dvec3(0.0, 0.0, 1.0), beta),
-                doppler(dvec3(0.0, 0.0, -1.0), beta),
-                if self.looking_back { "looking back (B)" } else { "looking ahead (B)" }
-            ),
-            format!("half the sky within {:.1} deg of ahead (grey ring)   LEFT/RIGHT turn", beta.acos().to_degrees()),
-        ];
-        lines.push(format!("t = {:.1} s   ship clock = {:.1} s", self.t, self.tau));
+        let mut lines = vec![format!(
+            "{}   v = {}c   gamma {:.2}{}",
+            self.scene.name(),
+            format_beta(beta),
+            self.rapidity.cosh(),
+            if self.looking_back { "   looking back" } else { "" }
+        )];
+        lines.extend(wrap(&self.caption()));
         lines
     }
 }

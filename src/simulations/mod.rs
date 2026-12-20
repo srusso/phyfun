@@ -21,6 +21,7 @@ mod relativistic_rocket;
 mod rubber_band;
 mod simultaneity;
 mod slope;
+mod text;
 mod wave_packet;
 mod top;
 mod twin_paradox;

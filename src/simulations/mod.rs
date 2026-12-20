@@ -7,15 +7,23 @@ mod crowded_system;
 mod curl;
 mod double_pendulum;
 mod galaxies;
+mod gps_clocks;
+mod gravitational_waves;
+mod gravity_clocks;
+mod infall;
 mod ising;
 mod light;
+mod muons;
 mod navier_stokes;
 mod planets;
 mod relativistic_flight;
+mod relativistic_rocket;
 mod rubber_band;
+mod simultaneity;
 mod slope;
 mod wave_packet;
 mod top;
+mod twin_paradox;
 mod vortex_street;
 mod water;
 
@@ -50,6 +58,14 @@ pub const SIMULATIONS: &[Entry] = &[
     Entry { name: "coupled-carts", create: || Box::new(coupled_carts::CoupledCarts::new()) },
     Entry { name: "coupled-pendulums", create: || Box::new(coupled_pendulums::CoupledPendulums::new()) },
     Entry { name: "relativistic-flight", create: || Box::new(relativistic_flight::RelativisticFlight::new()) },
+    Entry { name: "twin-paradox", create: || Box::new(twin_paradox::TwinParadox::new()) },
+    Entry { name: "muons", create: || Box::new(muons::Muons::new()) },
+    Entry { name: "simultaneity", create: || Box::new(simultaneity::Simultaneity::new()) },
+    Entry { name: "relativistic-rocket", create: || Box::new(relativistic_rocket::RelativisticRocket::new()) },
+    Entry { name: "gps-clocks", create: || Box::new(gps_clocks::GpsClocks::new()) },
+    Entry { name: "gravity-clocks", create: || Box::new(gravity_clocks::GravityClocks::new()) },
+    Entry { name: "infall", create: || Box::new(infall::Infall::new()) },
+    Entry { name: "gravitational-waves", create: || Box::new(gravitational_waves::GravitationalWaves::new()) },
 ];
 
 /// Finds a simulation by name (case-insensitive) or by number.

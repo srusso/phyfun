@@ -1,0 +1,594 @@
+use macroquad::prelude::*;
+
+use crate::simulation::Simulation;
+
+// Units: c = 1, time in years, distance in light-years.
+
+/// 1 g in ly/yr^2: 9.80665 m/s^2 * (1 yr)^2 / (1 ly), with 1 yr = 365.25 d and 1 ly = 9.4607e15 m.
+const G: f64 = 1.0323;
+
+/// Real seconds the whole trip takes at the default speed.
+const TRIP_SECONDS: f64 = 30.0;
+
+/// One piece of the traveller's worldline with constant proper acceleration `accel`
+/// (the rate of change of rapidity per unit of proper time; 0 means coasting).
+/// Everything is exact: no numerical integration is needed.
+#[derive(Clone, Copy)]
+struct Segment {
+    tau0: f64,
+    t0: f64,
+    x0: f64,
+    phi0: f64,
+    accel: f64,
+    dtau: f64,
+}
+
+/// A point on the traveller's worldline.
+#[derive(Clone, Copy)]
+struct Event {
+    tau: f64,
+    t: f64,
+    x: f64,
+    /// Rapidity, so velocity = tanh(phi) and gamma = cosh(phi).
+    phi: f64,
+}
+
+impl Event {
+    fn beta(&self) -> f64 {
+        self.phi.tanh()
+    }
+
+    fn gamma(&self) -> f64 {
+        self.phi.cosh()
+    }
+}
+
+impl Segment {
+    /// The event a proper time `s` into this segment.
+    /// dt/dtau = cosh(phi), dx/dtau = sinh(phi), phi = phi0 + accel * s.
+    fn at(&self, s: f64) -> Event {
+        let phi = self.phi0 + self.accel * s;
+        let (t, x) = if self.accel == 0.0 {
+            (self.t0 + s * phi.cosh(), self.x0 + s * phi.sinh())
+        } else {
+            (
+                self.t0 + (phi.sinh() - self.phi0.sinh()) / self.accel,
+                self.x0 + (phi.cosh() - self.phi0.cosh()) / self.accel,
+            )
+        };
+        Event { tau: self.tau0 + s, t, x, phi }
+    }
+
+    fn end(&self) -> Event {
+        self.at(self.dtau)
+    }
+}
+
+/// The traveller's whole journey, as a chain of segments starting at the origin.
+struct Trip {
+    segments: Vec<Segment>,
+}
+
+impl Trip {
+    /// Appends a segment that starts where the trip so far ends, with rapidity `phi0`.
+    /// Rapidity jumps are allowed: that is an instantaneous change of velocity.
+    fn push(&mut self, phi0: f64, accel: f64, dtau: f64) {
+        let start = self.segments.last().map_or(
+            Event { tau: 0.0, t: 0.0, x: 0.0, phi: 0.0 },
+            |segment| segment.end(),
+        );
+        self.segments.push(Segment { tau0: start.tau, t0: start.t, x0: start.x, phi0, accel, dtau });
+    }
+
+    /// Out and back at constant speed `beta` to a star `distance` away, turning around instantly.
+    fn instant(distance: f64, beta: f64) -> Self {
+        let phi = beta.atanh();
+        let leg = distance / phi.sinh(); // proper time per leg
+        let mut trip = Trip { segments: Vec::new() };
+        trip.push(phi, 0.0, leg);
+        trip.push(-phi, 0.0, leg);
+        trip
+    }
+
+    /// Out and back with proper acceleration `a`: accelerate, coast at `beta`, decelerate and
+    /// reverse at the star, coast home, brake. The star is where the traveller stops moving away.
+    fn accelerated(distance: f64, a: f64, beta: f64) -> Self {
+        let phi = beta.atanh();
+        let burn = phi / a;
+        // Distance covered while getting up to speed (hyperbolic motion).
+        let burn_distance = (phi.cosh() - 1.0) / a;
+        let coast = ((distance - 2.0 * burn_distance) / phi.sinh()).max(0.0);
+        let mut trip = Trip { segments: Vec::new() };
+        trip.push(0.0, a, burn);
+        trip.push(phi, 0.0, coast);
+        trip.push(phi, -a, 2.0 * burn);
+        trip.push(-phi, 0.0, coast);
+        trip.push(-phi, a, burn);
+        trip
+    }
+
+    fn end(&self) -> Event {
+        self.segments.last().expect("a trip has segments").end()
+    }
+
+    /// Total coordinate time (the stay-at-home twin's age at the reunion).
+    fn t_end(&self) -> f64 {
+        self.end().t
+    }
+
+    /// Total proper time (the traveller's age at the reunion).
+    fn tau_end(&self) -> f64 {
+        self.end().tau
+    }
+
+    /// The traveller at proper time `tau`.
+    fn at_tau(&self, tau: f64) -> Event {
+        let segment = self
+            .segments
+            .iter()
+            .rev()
+            .find(|segment| segment.tau0 <= tau)
+            .unwrap_or(&self.segments[0]);
+        segment.at((tau - segment.tau0).clamp(0.0, segment.dtau))
+    }
+
+    /// The traveller at coordinate time `t`. Time increases monotonically along a worldline,
+    /// so bisect on proper time inside the right segment.
+    fn at_t(&self, t: f64) -> Event {
+        let segment = self
+            .segments
+            .iter()
+            .rev()
+            .find(|segment| segment.t0 <= t)
+            .unwrap_or(&self.segments[0]);
+        let (mut lo, mut hi) = (0.0, segment.dtau);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if segment.at(mid).t < t {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        segment.at(0.5 * (lo + hi))
+    }
+}
+
+/// A light pulse: emitted at (`t_emit`, `x_emit`), received by the other twin at `t_recv`.
+/// `direction` is +1 for a pulse leaving home and -1 for one heading back to it.
+struct Pulse {
+    t_emit: f64,
+    x_emit: f64,
+    t_recv: f64,
+    direction: f64,
+}
+
+/// A line of simultaneity of the traveller: the set of events that are simultaneous with
+/// the traveller at `event` in the frame it is moving in at that moment.
+struct SimultaneityLine {
+    event: Event,
+}
+
+impl SimultaneityLine {
+    /// Home's coordinate time on this line, where it crosses x = 0:
+    /// (t - t0) = beta (x - x0) with x = 0.
+    fn home_time(&self) -> f64 {
+        self.event.t - self.event.beta() * self.event.x
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Preset {
+    /// Textbook trip: 0.6c to a star 3 ly away, turning around instantly (10 yr vs 8 yr).
+    Classic,
+    /// 1 g to a star 4 ly away (about Alpha Centauri).
+    Star4,
+    /// 1 g to a star 25 ly away.
+    Star25,
+}
+
+impl Preset {
+    fn name(self) -> &'static str {
+        match self {
+            Preset::Classic => "instant turnaround",
+            Preset::Star4 => "1 g trip",
+            Preset::Star25 => "1 g trip",
+        }
+    }
+
+    fn distance(self) -> f64 {
+        match self {
+            Preset::Classic => 3.0,
+            Preset::Star4 => 4.0,
+            Preset::Star25 => 25.0,
+        }
+    }
+
+    fn default_beta(self) -> f64 {
+        match self {
+            Preset::Classic => 0.6,
+            Preset::Star4 => 0.8,
+            Preset::Star25 => 0.95,
+        }
+    }
+
+    /// Fastest cruise speed that still fits: the burn alone must not pass the star.
+    /// Burning out and back in uses distance 2 (cosh(phi) - 1) / a <= distance.
+    fn max_beta(self) -> f64 {
+        match self {
+            Preset::Classic => 0.99,
+            _ => {
+                let cosh_max = 1.0 + G * self.distance() / 2.0;
+                (1.0 - 1.0 / (cosh_max * cosh_max)).sqrt().min(0.99)
+            }
+        }
+    }
+
+    fn trip(self, beta: f64) -> Trip {
+        match self {
+            Preset::Classic => Trip::instant(self.distance(), beta),
+            _ => Trip::accelerated(self.distance(), G, beta),
+        }
+    }
+}
+
+/// Finds when a light pulse from home (x = 0, time `t_emit`) catches the traveller.
+/// The traveller is always slower than light, so x_traveller(t) - (t - t_emit) only decreases.
+fn home_pulse_reception(trip: &Trip, t_emit: f64) -> f64 {
+    let (mut lo, mut hi) = (t_emit, trip.t_end());
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if trip.at_t(mid).x > mid - t_emit {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+pub struct TwinParadox {
+    preset: Preset,
+    beta: f64,
+    trip: Trip,
+    /// Coordinate time (home twin's age).
+    t: f64,
+    home_pulses: Vec<Pulse>,
+    traveller_pulses: Vec<Pulse>,
+    lines: Vec<SimultaneityLine>,
+    show_lines: bool,
+}
+
+impl TwinParadox {
+    pub fn new() -> Self {
+        Self::scene(Preset::Classic, Preset::Classic.default_beta(), false)
+    }
+
+    fn scene(preset: Preset, beta: f64, show_lines: bool) -> Self {
+        let trip = preset.trip(beta);
+
+        // Each twin sends a pulse every year of their own proper time.
+        let home_pulses = (1..=trip.t_end().floor() as u32)
+            .map(|k| {
+                let t_emit = k as f64;
+                Pulse { t_emit, x_emit: 0.0, t_recv: home_pulse_reception(&trip, t_emit), direction: 1.0 }
+            })
+            .collect();
+        let traveller_pulses = (1..=trip.tau_end().floor() as u32)
+            .map(|k| {
+                let emitted = trip.at_tau(k as f64);
+                // Heading home at the speed of light, it arrives after a time x.
+                Pulse { t_emit: emitted.t, x_emit: emitted.x, t_recv: emitted.t + emitted.x, direction: -1.0 }
+            })
+            .collect();
+
+        // Lines of simultaneity: on a regular grid of the traveller's proper time, plus both
+        // sides of every change of segment (that is where the home time jumps).
+        let tick = Self::tick(trip.t_end());
+        let mut lines = Vec::new();
+        let mut tau = 0.0;
+        while tau <= trip.tau_end() {
+            lines.push(SimultaneityLine { event: trip.at_tau(tau) });
+            tau += tick / 2.0;
+        }
+        for pair in trip.segments.windows(2) {
+            lines.push(SimultaneityLine { event: pair[0].end() });
+            lines.push(SimultaneityLine { event: pair[1].at(0.0) });
+        }
+
+        Self { preset, beta, trip, t: 0.0, home_pulses, traveller_pulses, lines, show_lines }
+    }
+
+    /// Grid spacing in years, so the diagram stays readable for short and long trips.
+    fn tick(t_end: f64) -> f64 {
+        if t_end < 15.0 {
+            1.0
+        } else if t_end < 60.0 {
+            5.0
+        } else {
+            10.0
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        let t_end = self.trip.t_end();
+        let height = 1.12 * t_end;
+        let width = 1.78 * height;
+        // Home sits right of centre, leaving the left of the window to the HUD.
+        Rect::new((-0.55 * width) as f32, (-0.06 * t_end) as f32, width as f32, height as f32)
+    }
+
+    fn traveller(&self) -> Event {
+        self.trip.at_t(self.t)
+    }
+}
+
+fn faded(color: Color, alpha: f32) -> Color {
+    Color::new(color.r, color.g, color.b, alpha)
+}
+
+impl Simulation for TwinParadox {
+    fn step(&mut self, dt: f64) {
+        self.t = (self.t + dt).min(self.trip.t_end());
+    }
+
+    fn is_over(&self) -> bool {
+        self.t >= self.trip.t_end()
+    }
+
+    fn world_bounds(&self) -> Rect {
+        self.bounds()
+    }
+
+    fn draw(&self) {
+        let bounds = self.bounds();
+        let t_end = self.trip.t_end();
+        let unit = bounds.h / 700.0; // about one pixel at a typical window size
+        let home_color = SKYBLUE;
+        let traveller_color = ORANGE;
+        let line = |x0: f64, t0: f64, x1: f64, t1: f64, width: f32, color: Color| {
+            draw_line(x0 as f32, t0 as f32, x1 as f32, t1 as f32, width * unit, color);
+        };
+        let dot = |x: f64, t: f64, radius: f32, color: Color| {
+            draw_poly(x as f32, t as f32, 24, radius * unit, 0.0, color);
+        };
+
+        // Grid in years and light-years.
+        let tick = Self::tick(t_end);
+        let x_max = (bounds.x + bounds.w) as f64;
+        let mut k = 1.0;
+        while k * tick <= t_end * 1.05 {
+            line(bounds.x as f64, k * tick, x_max, k * tick, 1.0, Color::new(0.2, 0.2, 0.2, 1.0));
+            k += 1.0;
+        }
+        let mut k = -((-bounds.x as f64) / tick).floor();
+        while k * tick <= x_max {
+            line(k * tick, 0.0, k * tick, t_end * 1.05, 1.0, Color::new(0.2, 0.2, 0.2, 1.0));
+            k += 1.0;
+        }
+
+        // Light cone of the departure event.
+        let reach = t_end * 1.05;
+        line(0.0, 0.0, reach, reach, 1.0, Color::new(0.35, 0.35, 0.1, 1.0));
+        line(0.0, 0.0, -reach, reach, 1.0, Color::new(0.35, 0.35, 0.1, 1.0));
+
+        // The whole planned worldline, dim, then the part travelled so far on top.
+        let samples = 400;
+        let point = |i: usize| self.trip.at_tau(self.trip.tau_end() * i as f64 / samples as f64);
+        for i in 0..samples {
+            let (a, b) = (point(i), point(i + 1));
+            let color = if b.t <= self.t { traveller_color } else { faded(traveller_color, 0.25) };
+            line(a.x, a.t, b.x, b.t, 2.0, color);
+        }
+        line(0.0, 0.0, 0.0, t_end, 2.0, faded(home_color, 0.25));
+        line(0.0, 0.0, 0.0, self.t, 2.0, home_color);
+
+        // Light pulses, drawn up to now. They travel at 45 degrees.
+        for (pulses, color) in [(&self.home_pulses, home_color), (&self.traveller_pulses, traveller_color)] {
+            for pulse in pulses.iter().filter(|pulse| pulse.t_emit <= self.t) {
+                let t_now = self.t.min(pulse.t_recv);
+                let x_now = pulse.x_emit + pulse.direction * (t_now - pulse.t_emit);
+                line(pulse.x_emit, pulse.t_emit, x_now, t_now, 1.0, faded(color, 0.6));
+            }
+        }
+
+        // Yearly ticks on each worldline: the moments a pulse is sent.
+        for pulse in self.home_pulses.iter().filter(|pulse| pulse.t_emit <= self.t) {
+            dot(0.0, pulse.t_emit, 3.0, home_color);
+        }
+        for pulse in self.traveller_pulses.iter().filter(|pulse| pulse.t_emit <= self.t) {
+            dot(pulse.x_emit, pulse.t_emit, 3.0, traveller_color);
+        }
+
+        // The traveller's lines of simultaneity, to home's worldline.
+        let now = self.traveller();
+        if self.show_lines {
+            for simultaneity in self.lines.iter().filter(|l| l.event.t <= self.t) {
+                let e = simultaneity.event;
+                line(e.x, e.t, 0.0, simultaneity.home_time(), 1.0, Color::new(0.2, 0.8, 0.3, 0.25));
+            }
+            let current = SimultaneityLine { event: now };
+            line(now.x, now.t, 0.0, current.home_time(), 2.0, GREEN);
+            dot(0.0, current.home_time(), 4.0, GREEN);
+        }
+
+        // Present moment (a slice of constant coordinate time) and the two twins.
+        line(bounds.x as f64, self.t, x_max, self.t, 1.0, Color::new(0.5, 0.5, 0.5, 0.5));
+        dot(0.0, self.t, 6.0, home_color);
+        dot(now.x, now.t, 6.0, traveller_color);
+    }
+
+    fn dt(&self) -> f64 {
+        1.0 / 120.0
+    }
+
+    fn time_scale(&self) -> f64 {
+        self.trip.t_end() / TRIP_SECONDS
+    }
+
+    fn handle_input(&mut self) {
+        for (key, preset) in [
+            (KeyCode::Key1, Preset::Classic),
+            (KeyCode::Key2, Preset::Star4),
+            (KeyCode::Key3, Preset::Star25),
+        ] {
+            if is_key_pressed(key) {
+                *self = Self::scene(preset, preset.default_beta(), self.show_lines);
+            }
+        }
+        if is_key_pressed(KeyCode::S) {
+            self.show_lines = !self.show_lines;
+        }
+        // Cruise speed, in steps of 0.05c.
+        let mut beta = self.beta;
+        if is_key_pressed(KeyCode::Up) {
+            beta += 0.05;
+        }
+        if is_key_pressed(KeyCode::Down) {
+            beta -= 0.05;
+        }
+        let beta = beta.clamp(0.1, self.preset.max_beta());
+        if (beta - self.beta).abs() > 1e-9 {
+            *self = Self::scene(self.preset, beta, self.show_lines);
+        }
+    }
+
+    fn hud(&self) -> Vec<String> {
+        let now = self.traveller();
+        let (beta, gamma) = (now.beta(), now.gamma());
+        let sent_home = self.home_pulses.iter().filter(|p| p.t_emit <= self.t).count();
+        let sent_traveller = self.traveller_pulses.iter().filter(|p| p.t_emit <= self.t).count();
+        // Small slack so a pulse arriving exactly at the reunion counts.
+        let heard_traveller = self.home_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
+        let heard_home = self.traveller_pulses.iter().filter(|p| p.t_recv <= self.t + 1e-9).count();
+        // Doppler factor for light from home reaching the traveller (signed velocity, away is +).
+        let doppler = ((1.0 - beta) / (1.0 + beta)).sqrt();
+
+        let mut lines = vec![
+            format!(
+                "{} to {} ly, cruise {:.2}c",
+                self.preset.name(),
+                self.preset.distance(),
+                self.beta
+            ),
+            format!("t = {:.2} yr   home age {:.2} yr", self.t, self.t),
+            format!("traveller age {:.2} yr   gamma {:.2}   v = {:+.3}c", now.tau, gamma, beta),
+            format!("home pulses: sent {sent_home}, received by traveller {heard_traveller}"),
+            format!("traveller pulses: sent {sent_traveller}, received by home {heard_home}"),
+            format!("home signals reach the traveller at {doppler:.2}x the rate they are sent"),
+        ];
+        if self.show_lines {
+            let current = SimultaneityLine { event: now };
+            lines.push(format!("traveller thinks home age is now {:.2} yr", current.home_time()));
+        }
+        if self.is_over() {
+            lines.push(format!(
+                "reunited: home aged {:.2} yr, traveller {:.2} yr",
+                self.trip.t_end(),
+                self.trip.tau_end()
+            ));
+        }
+        lines.push("1-3: trips   UP/DOWN: cruise speed   S: simultaneity lines".to_string());
+        lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instant_turnaround_ages() {
+        // 0.6c, 4 ly each way: 13.33 yr at home, 10.67 yr for the traveller.
+        let trip = Trip::instant(4.0, 0.6);
+        assert!((trip.t_end() - 40.0 / 3.0).abs() < 1e-9);
+        assert!((trip.tau_end() - 32.0 / 3.0).abs() < 1e-9);
+        // The classic preset: 3 ly each way is 10 yr against 8 yr.
+        let trip = Preset::Classic.trip(0.6);
+        assert!((trip.t_end() - 10.0).abs() < 1e-9);
+        assert!((trip.tau_end() - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hyperbolic_phase_matches_closed_form() {
+        // Starting from rest: t = sinh(a tau) / a, so tau = asinh(a t) / a.
+        let a = G;
+        let trip = Trip::accelerated(4.0, a, 0.8);
+        for t in [0.1, 0.5, 1.0] {
+            let tau = (a * t).asinh() / a;
+            assert!((trip.at_t(t).tau - tau).abs() < 1e-9);
+            assert!((trip.at_tau(tau).t - t).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn accelerated_trip_reaches_the_star_and_returns_home() {
+        for preset in [Preset::Star4, Preset::Star25] {
+            let trip = preset.trip(preset.default_beta());
+            let end = trip.end();
+            assert!(end.x.abs() < 1e-9);
+            assert!(end.phi.abs() < 1e-9);
+            // The turnaround happens at the star.
+            let turn = trip.segments[2].at(trip.segments[2].dtau / 2.0);
+            assert!(turn.phi.abs() < 1e-9);
+            assert!((turn.x - preset.distance()).abs() < 1e-9);
+            // The traveller ends up younger.
+            assert!(end.tau < end.t);
+        }
+    }
+
+    #[test]
+    fn fastest_cruise_has_no_coasting() {
+        let preset = Preset::Star4;
+        let trip = preset.trip(preset.max_beta());
+        assert!(trip.segments[1].dtau < 1e-6);
+        assert!((trip.segments[2].at(trip.segments[2].dtau / 2.0).x - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn each_twin_receives_every_pulse_the_other_sent() {
+        for preset in [Preset::Classic, Preset::Star4, Preset::Star25] {
+            let sim = TwinParadox::scene(preset, preset.default_beta(), false);
+            let t_end = sim.trip.t_end();
+            assert_eq!(sim.home_pulses.len(), t_end.floor() as usize);
+            assert_eq!(sim.traveller_pulses.len(), sim.trip.tau_end().floor() as usize);
+            for pulse in sim.home_pulses.iter().chain(&sim.traveller_pulses) {
+                assert!(pulse.t_recv <= t_end + 1e-9);
+                assert!(pulse.t_recv >= pulse.t_emit);
+            }
+            // A home pulse really meets the traveller, on the light ray.
+            for pulse in &sim.home_pulses {
+                let met = sim.trip.at_t(pulse.t_recv.min(t_end));
+                assert!((met.x - (pulse.t_recv - pulse.t_emit)).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn doppler_counting_in_the_classic_trip() {
+        // Out and back at 0.6c: home hears the traveller's pulses at 0.5x while the traveller
+        // moves away, 2x while it comes back; the traveller hears home the same way.
+        let sim = TwinParadox::scene(Preset::Classic, 0.6, false);
+        // The traveller turns at t = 5 (tau = 4). Home receives the outbound pulses over
+        // 3 ly / 0.6c + 3 ly = 8 yr, so 4 pulses in 8 yr = 0.5 per yr.
+        let outbound: Vec<_> = sim.traveller_pulses.iter().take(4).collect();
+        let span = outbound[3].t_recv - outbound[0].t_recv;
+        assert!((span - 3.0 * 2.0).abs() < 1e-9); // 3 intervals, each 2 yr
+        // Home pulses 1 and 2 reach the traveller (t = 2.5 and 5) on the way out: the traveller's
+        // clock advances 2 yr between them, so it sees home at half rate.
+        let tau_of = |t: f64| sim.trip.at_t(t).tau;
+        let proper_span = tau_of(sim.home_pulses[1].t_recv) - tau_of(sim.home_pulses[0].t_recv);
+        assert!((proper_span - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn simultaneity_jump_at_the_turnaround() {
+        // Home time on the traveller's line of simultaneity jumps from t - beta x to t + beta x:
+        // for 3 ly at 0.6c, from 5 - 1.8 = 3.2 yr to 5 + 1.8 = 6.8 yr.
+        let sim = TwinParadox::scene(Preset::Classic, 0.6, true);
+        let before = SimultaneityLine { event: sim.trip.segments[0].end() };
+        let after = SimultaneityLine { event: sim.trip.segments[1].at(0.0) };
+        assert!((before.home_time() - 3.2).abs() < 1e-9);
+        assert!((after.home_time() - 6.8).abs() < 1e-9);
+    }
+}

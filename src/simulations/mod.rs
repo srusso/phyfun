@@ -11,6 +11,7 @@ mod ising;
 mod light;
 mod navier_stokes;
 mod planets;
+mod relativistic_flight;
 mod rubber_band;
 mod slope;
 mod wave_packet;
@@ -48,6 +49,7 @@ pub const SIMULATIONS: &[Entry] = &[
     Entry { name: "rubber-band", create: || Box::new(rubber_band::RubberBand::new()) },
     Entry { name: "coupled-carts", create: || Box::new(coupled_carts::CoupledCarts::new()) },
     Entry { name: "coupled-pendulums", create: || Box::new(coupled_pendulums::CoupledPendulums::new()) },
+    Entry { name: "relativistic-flight", create: || Box::new(relativistic_flight::RelativisticFlight::new()) },
 ];
 
 /// Finds a simulation by name (case-insensitive) or by number.

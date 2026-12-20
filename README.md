@@ -25,6 +25,7 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 | 17 | `rubber-band` | Moving a rubber band off a hitch round a sourdough jug's handle onto the mark without cutting it, checked to never pass through the jug, the handle or itself. |
 | 18 | `coupled-carts` | Two carts of different masses between two walls, joined by three springs of different stiffness, and the two normal modes their motion is made of. |
 | 19 | `coupled-pendulums` | Three identical pendulums in a row, their bobs joined by two springs, swinging at any angle, and the three normal modes of their small swings. |
+| 20 | `relativistic-flight` | Flying through stars and a lattice of cubes near the speed of light: the sky crowds ahead, turns blue and bright, and nearby cubes look rotated rather than squashed. |
 
 ### Running
 

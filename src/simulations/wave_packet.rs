@@ -841,6 +841,49 @@ impl Simulation for WavePacket {
             ),
         ]
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "One electron as a wave function psi(x, y, t) in 2D. Units: nm, fs, eV (hbar = 0.658 eV fs).\n\
+             Solver: the time-dependent Schroedinger equation by the split-operator Fourier method (Strang\n\
+             splitting, exact free propagator in Fourier space) on a {NX} x {NY} grid, spacing {DX} nm.\n\
+             The edges absorb the wave (an imaginary potential layer {ABSORBER_WIDTH} nm deep), so the periodic\n\
+             box acts like open space. The norm is conserved apart from what the edges absorb.\n\
+             Drawing: brightness is |psi|, colour is the phase. The detector screen at x = {SCREEN_X} nm turns\n\
+             the probability flux arriving there into dots, which build up the pattern shot by shot.\n\
+             Scene 1, free: a Gaussian packet (1.5 eV, width 1 nm) drifts and spreads; the HUD compares the\n\
+             mean position and width with the exact results.\n\
+             Scene 2, barrier: a 0.375 eV packet hits a 1 nm thick barrier 0.5 eV high. Classically it would\n\
+             all bounce back; part tunnels through. Reflected and transmitted probabilities are compared\n\
+             with the exact transmission for this packet.\n\
+             Scene 3, double slit: a 1.5 eV packet hits a wall (12 eV high) with two 1.25 nm slits at\n\
+             y = +-4 nm. The two waves interfere; the expected dark fringe positions are shown.\n\
+             Dots: by default one shot stands for {ELECTRONS_PER_SHOT} electrons shown at once. E switches to single\n\
+             electrons, as in Tonomura's 1989 experiment: each makes one dot at a random place drawn from\n\
+             the same probability, and the fringes only emerge from many of them.\n\
+             Not modelled: real-scale slits (here the screen is in the near field), measurement/collapse as\n\
+             a process, the third dimension, spin, relativity (v/c is about 0.0024).\n\
+             Keys: 1, 2, 3 choose the scene; UP/DOWN double or halve the speed (fs per second); E toggles\n\
+             single electrons; +/- change the single-electron rate. It never ends."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let scene = match self.scene.kind {
+            Kind::Free => "1 free",
+            Kind::Barrier => "2 barrier",
+            Kind::DoubleSlit => "3 double slit",
+        };
+        let (x, sigma_x, y, sigma_y) = self.wave.moments();
+        vec![
+            format!("scene = {scene}"),
+            format!("t = {:.2} fs", self.wave.t),
+            format!("probability still on the grid = {:.4}, absorbed by the edges = {:.4}", self.wave.norm(), self.wave.total_absorbed()),
+            format!("mean position = ({x:.2}, {y:.2}) nm, spread = ({sigma_x:.2}, {sigma_y:.2}) nm"),
+            format!("mode = {}", if self.single { "single electrons" } else { "2000 electrons per shot" }),
+            format!("dots on the screen = {}, electrons detected = {}, shots = {}", self.dots.len(), self.detected, self.shots),
+        ]
+    }
 }
 
 #[cfg(test)]

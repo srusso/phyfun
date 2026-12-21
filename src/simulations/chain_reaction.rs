@@ -440,6 +440,46 @@ impl Simulation for ChainReaction {
         lines.push(format!("grey: Godiva (93.7% U-235), {:.2} cm, {:.1} kg", GODIVA_RADIUS, sphere_mass(GODIVA_RADIUS)));
         lines
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "Neutrons in a bare sphere of pure uranium-235 metal (density {DENSITY} g/cm^3): analog Monte Carlo\n\
+             with one energy group (all neutrons at about 1 MeV, speed {V} cm/ns). Each neutron flies an\n\
+             exponentially distributed distance (mean free path from the total cross section), then is\n\
+             either scattered isotropically, captured, or causes a fission that releases 2 or 3 new\n\
+             neutrons (nu = {NU} on average). Neutrons that reach the surface escape and are lost.\n\
+             Cross sections (barns): fission {SIGMA_FISSION}, capture {SIGMA_CAPTURE}, elastic {SIGMA_ELASTIC},\n\
+             inelastic {SIGMA_INELASTIC} (both scattering).\n\
+             k is the multiplication factor: new neutrons per neutron lost. k < 1 subcritical (the population\n\
+             decays), k = 1 critical, k > 1 supercritical (grows exponentially). The growth rate alpha =\n\
+             (k - 1) / lifetime per ns gives the doubling or halving time. A bigger sphere lets fewer\n\
+             neutrons escape, so k grows with the radius.\n\
+             The drawn count is held near {N_TARGET} by cloning or dropping neutrons (population control); the\n\
+             HUD's 'population x' is the true growth since the radius was set. Readouts wait {SETTLE} ns\n\
+             after a radius change for the distribution to settle.\n\
+             Green circle: the exact one-group transport theory critical radius ({THEORY_RADIUS} cm). Grey circle:\n\
+             Godiva, the real critical sphere ({GODIVA_RADIUS} cm, 93.7% U-235); the one-group model\n\
+             underestimates it by about 14% because it ignores neutron energies.\n\
+             Drawn projected along z; flashes mark fissions. Starts at {START_RADIUS} cm (subcritical).\n\
+             Not modelled: energy spectrum, forward scattering, delayed neutrons, heating and expansion.\n\
+             Keys: LEFT/RIGHT change the radius by 0.1 cm (1 cm with SHIFT), {MIN_RADIUS}-{MAX_RADIUS} cm;\n\
+             UP/DOWN double or halve the speed (ns per second). It ends if every neutron is gone."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let tally = &self.tally;
+        vec![
+            format!("radius = {:.2} cm, mass = {:.2} kg", self.radius, sphere_mass(self.radius)),
+            format!("neutrons drawn = {}", self.neutrons.len()),
+            format!("time since the radius was set = {:.1} ns (settled: {})", self.t - self.t_reset, self.settled()),
+            format!(
+                "tallies since settling: {} fissions, {} captures, {} escapes",
+                tally.fissions, tally.captures, tally.escapes
+            ),
+            format!("mean neutron lifetime = {:.2} ns", tally.lifetime()),
+        ]
+    }
 }
 
 #[cfg(test)]

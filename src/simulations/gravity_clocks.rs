@@ -558,6 +558,49 @@ impl Simulation for GravityClocks {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "Gravitational time dilation: a ladder of static clocks hovering at different heights above a\n\
+         mass, compared with a far-away clock. SI units. Exact Schwarzschild result: a static clock at\n\
+         radius r ticks at d tau / dt = sqrt(1 - r_s / r) relative to a clock far away, r_s = 2 G M / c^2.\n\
+         Lower clocks run slower. This is not an illusion of signalling: each clock sends a light pulse\n\
+         every 0.25 s of its own time, and the pulses reach the top fewer per second (gravitational\n\
+         redshift), drawn turning red as they climb. Light speed in the drawing is rescaled to be\n\
+         watchable (as a function of the tortoise coordinate), which only delays the pulses.\n\
+         Each dial shows its clock's hand with the far clock's hand in grey. Tiny effects are\n\
+         exaggerated by a power of 10, shown on screen, so the lag is visible; the numbers are exact.\n\
+         H toggles the acceleration needed to hover at each rung, G M / (r^2 sqrt(1 - r_s / r)), which\n\
+         grows without limit near a black hole's horizon.\n\
+         Scenes: 1 Earth (ground, 1 km, 10 km, ISS, GPS heights; 1 m of height is about 1.1e-16, as in\n\
+         the Pound-Rebka experiment); 2 the Sun (surface, Mercury's and Earth's orbits); 3 the white dwarf\n\
+         Sirius B (its surface redshift is about 77 km/s as a velocity, measured); 4 a neutron star\n\
+         (1.4 suns, 12 km; surface clocks about 20% slow); 5 a 10 solar mass black hole (r_s = 29.5 km;\n\
+         at 1.01 r_s clocks run at 0.0995).\n\
+         The 'how to read it' panel and the HUD text explain the current scene.\n\
+         Keys: 1-5 choose the scene, H toggles hover accelerations, R restarts, UP/DOWN change the playback\n\
+         speed (0.25x to 32x). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let scene = self.scene();
+        let mut lines = vec![
+            format!("scene = {} (r_s = {:.4e} m)", scene.name, scene.rs()),
+            format!("far-away time = {:.2} s", self.t),
+            format!("display exaggeration = x{:.0e}", scene.exaggeration()),
+            format!("hover accelerations shown = {}", self.show_acceleration),
+        ];
+        for i in 0..scene.clock_count() {
+            lines.push(format!(
+                "clock '{}': rate = 1 - {:.4e}, loses {:.4e} s per day, hover acceleration {:.4e} m/s^2",
+                scene.rungs[i].label,
+                scene.deficit(i),
+                scene.deficit(i) * 86_400.0,
+                scene.hover_acceleration(i)
+            ));
+        }
+        lines
+    }
 }
 
 /// Acceleration in g: plain for modest values, scientific for huge ones.

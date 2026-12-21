@@ -426,6 +426,40 @@ impl Simulation for DoublePendulum {
             "plot: separation, 1e-7..10 rad (log) over 40 s".to_string(),
         ]
     }
+
+    fn describe(&self) -> String {
+        "Eight identical double pendulums (two 1 kg point masses on massless rigid 1 m rods, no friction,\n\
+         in a vertical plane, g = 9.80665 m/s^2), all released from rest as a straight stick. Copy k\n\
+         starts k * 1e-6 rad further out than the first (the white reference), so they look like one\n\
+         pendulum at first and then fan out: deterministic chaos.\n\
+         Physics: the equations of motion come from Lagrange's equations for the two angles theta1\n\
+         (upper rod) and theta2 (lower rod), measured from the downward vertical. Energy is\n\
+         conserved. The integrator is the 3-stage Gauss-Legendre implicit Runge-Kutta method (sixth\n\
+         order, symplectic) with a step of 1/480 s, so the energy drift stays tiny (shown as 'drift').\n\
+         The Lyapunov exponent is estimated with Benettin's method: a shadow trajectory 1e-8 rad away\n\
+         is rescaled after every step. A positive value means neighbouring paths separate as e^(lambda t).\n\
+         The plot at the right shows, on a log scale, how far each copy is from the reference over 40 s.\n\
+         Separations combine the angle differences with the angular velocity differences scaled by\n\
+         sqrt(l1/g).\n\
+         Keys: UP/DOWN change the release angle by 10 degrees (10 to 170, default 120) and restart,\n\
+         R restarts, B re-bundles the copies around the reference at the current moment.\n\
+         Worth watching: the separation grows roughly in a straight line on the log plot, at a slope\n\
+         given by the Lyapunov exponent, until it saturates at order 1 rad. Individual trajectories\n\
+         beyond ~20 s are not trustworthy (round-off grows the same way); the energy and statistics are."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let [theta1, theta2, omega1, omega2] = self.copies[0];
+        let mut lines = vec![
+            format!("reference theta1 = {:.1} deg, theta2 = {:.1} deg", theta1.to_degrees(), theta2.to_degrees()),
+            format!("reference omega1 = {omega1:.2} rad/s, omega2 = {omega2:.2} rad/s"),
+        ];
+        for k in 1..COPIES {
+            lines.push(format!("copy {k} separation from reference = {:.1e} rad", separation(self.copies[k], self.copies[0])));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

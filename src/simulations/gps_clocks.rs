@@ -343,6 +343,52 @@ impl Simulation for GpsClocks {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "Why GPS needs relativity: an orbiting atomic clock compared with one on the ground at the\n\
+         equator. SI units. Weak-field relativity to first order in 1/c^2: each clock ticks at\n\
+         d tau / dt = 1 - GM / (r c^2) - v^2 / (2 c^2) against a far-away clock.\n\
+         Two effects compete: higher up, gravity's slowing is weaker, so the satellite clock runs fast\n\
+         (general relativity); but it moves fast in orbit, so it runs slow (special relativity, time\n\
+         dilation). The ground clock also moves with Earth's spin (465 m/s at the equator).\n\
+         GPS (26 562 km from Earth's centre, period half a sidereal day): +45.7 us/day from gravity,\n\
+         -7.2 us/day from speed, net +38.5 us/day. Since a receiver turns time into distance at c,\n\
+         an uncorrected clock would put positions off by about 11 km per day, growing all the time.\n\
+         The real fix: satellite clocks are set slow in the factory by 4.465e-10 (C toggles this\n\
+         correction here). What remains is a small periodic term from the slightly eccentric orbit\n\
+         (e = 0.01 here; -2 sqrt(GM a) e sin E / c^2, about 23 ns peak), which receivers correct in\n\
+         software.\n\
+         Other orbits for comparison: the ISS (400 km up) runs slow, because speed wins; a geostationary\n\
+         satellite and a clock on the Moon's orbit run fast. The two effects cancel at an orbit radius\n\
+         of about 1.5 Earth radii. Only the GPS orbit is drawn to scale.\n\
+         Display: both clocks, the accumulated offset, rate bars for the gravity and speed parts, and for\n\
+         GPS the position error a receiver would make. One orbit takes 8 s of real time at 1x.\n\
+         Keys: 1-4 choose the orbit (GPS, ISS, geostationary, Moon), C toggles the factory correction,\n\
+         R restarts, UP/DOWN change the playback speed (0.125x to 8x). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let orbit = self.orbit();
+        let (gravity, speed) = orbit.rates();
+        let per_day = |rate: f64| rate * DAY * 1e6;
+        let mut lines = vec![
+            format!("orbit = {}, radius {:.0} km, period {:.2} h", orbit.name, orbit.radius / 1e3, orbit.period() / 3600.0),
+            format!("elapsed = {:.4} days", self.t / DAY),
+            format!(
+                "orbiting clock rate vs ground: gravity {:+.2} us/day, speed {:+.2} us/day, net {:+.2} us/day",
+                per_day(gravity),
+                per_day(speed),
+                per_day(gravity + speed)
+            ),
+            format!("factory correction = {}", if self.corrected { "on" } else { "off" }),
+            format!("current clock offset = {:+.3} us", orbit.offset(self.t, self.corrected) * 1e6),
+        ];
+        if self.is_gps() {
+            lines.push(format!("GPS position error from the offset = {:.3} km", self.position_error() / 1e3));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

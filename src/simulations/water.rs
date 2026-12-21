@@ -716,6 +716,55 @@ impl Simulation for Water {
         }
         lines
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "Water in a closed tank 4 m wide and 2 m high (SI units, g = {G} m/s^2), from the incompressible\n\
+             Euler/Navier-Stokes equations with gravity and a free surface, in 2D.\n\
+             Method: FLIP (Fluid-Implicit-Particle; Brackbill and Ruppel 1986, Zhu and Bridson 2005).\n\
+             Particles carry the water and its velocity; each step their velocities go to a {NX} x {NY}\n\
+             staggered grid (cells {:.1} cm), a pressure solve (conjugate gradients) makes the flow\n\
+             divergence-free with zero pressure at the surface, and the change goes back to the particles\n\
+             ({FLIP} FLIP blended with PIC for stability). Step 1/480 s. Colour is speed.\n\
+             Scene 1, dam break: a column {DAM_WIDTH} m wide and {DAM_HEIGHT} m high collapses, surges along the floor,\n\
+             hits the far wall, climbs it and plunges back. The front is compared with Ritter's (1892)\n\
+             shallow-water solution, whose front runs at 2 sqrt(g h0); the real front lags because the column\n\
+             first has to fall.\n\
+             Scene 2, sloshing: water {SLOSH_DEPTH} m deep with a tilted surface (amplitude {SLOSH_AMPLITUDE} m) sloshes side to\n\
+             side; the measured period is compared with linear theory, omega^2 = g k tanh(k d), k = pi / L.\n\
+             Scene 3, drop: a ball of water (radius 0.3 m) falls into a 0.5 m pool, splashes and sends waves;\n\
+             the HUD shows the pressure at the bottom centre (hydrostatic is rho g h, about 4.9 kPa).\n\
+             'capped' means steps were dropped to keep the frame rate.\n\
+             Not modelled: viscosity (negligible at Re ~ 1e6; the grid's numerical diffusion is larger),\n\
+             surface tension, air (trapped pockets collapse at once), turbulence below the grid, 3D, exact\n\
+             volume (particles can bunch or spread by a few per cent).\n\
+             Keys: 1-3 choose the scene, UP/DOWN double or halve the speed (x{MIN_SPEED} to x{MAX_SPEED}). It never ends.",
+            100.0 * H
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let tank = &self.tank;
+        let scene = match self.scene {
+            Scene::DamBreak => "1 dam break",
+            Scene::Slosh => "2 sloshing",
+            Scene::Drop => "3 drop",
+        };
+        let mut lines = vec![
+            format!("scene = {scene}"),
+            format!("time = {:.3} s", tank.t),
+            format!("particles = {}", tank.particles.x.len()),
+            format!("fastest water = {:.2} m/s", tank.max_speed()),
+            format!("furthest water to the right = {:.2} m", tank.front()),
+        ];
+        if let Some(period) = self.slosh_period() {
+            lines.push(format!("measured sloshing period = {period:.3} s"));
+        }
+        if let Some(t) = self.front_at_wall {
+            lines.push(format!("dam-break front reached the far wall at {t:.2} s"));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

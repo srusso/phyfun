@@ -462,6 +462,35 @@ impl Simulation for RubberBand {
             "1-5 jump to a step   LEFT/RIGHT/UP/DOWN view".to_string(),
         ]
     }
+
+    fn describe(&self) -> String {
+        "A topology puzzle, scripted rather than simulated (no forces or physics). A rubber band marks the\n\
+         starting level of a sourdough starter on a jug with a handle. It sits at the mark but is hitched\n\
+         around the handle. The question: can it be moved to sit cleanly on the mark without cutting it?\n\
+         The answer, from a reddit comment, in five animated steps:\n\
+         1. imagine the tight loop around the handle getting bigger;\n\
+         2. slide it down the handle;\n\
+         3. bring the outside around the base of the handle;\n\
+         4. let go: the band sits on the mark, hooked under the handle's lower end;\n\
+         5. proofing: the starter rises past the mark.\n\
+         The topological point: the handle and the jug form a closed loop, and the band links it. The\n\
+         HUD computes the linking number (Gauss linking integral) between the band and a loop through\n\
+         the handle. Sliding and stretching can never change it, so the band ends up still linked once,\n\
+         but in a neater way, tucked under the handle's foot instead of hitched round it.\n\
+         The tests check that the band never passes through the jug, the handle or itself.\n\
+         Lengths are in units of the jug's radius. It finishes after the last step.\n\
+         Keys: 1-5 jump to a step; hold LEFT/RIGHT/UP/DOWN to turn and tilt the view."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let step = (1..=STEPS).filter(|&step| self.t >= Self::step_start(step)).max().unwrap_or(0);
+        vec![
+            format!("step = {step} of {STEPS}: {}", STEP_TEXT[step]),
+            format!("animation time = {:.1} s", self.t),
+            format!("view angle = {:.0} deg, elevation = {:.0} deg", self.view_angle.to_degrees(), self.elevation.to_degrees()),
+        ]
+    }
 }
 
 #[cfg(test)]

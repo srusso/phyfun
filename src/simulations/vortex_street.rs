@@ -521,6 +521,42 @@ impl Simulation for VortexStreet {
             format!("{} (V)", if self.show_speed { "speed" } else { "vorticity" }),
         ]
     }
+
+    fn describe(&self) -> String {
+        "Water flows left to right through a narrow channel past a round rod 1 cm across (SI units,\n\
+         real water viscosity). The geometry is the Schaefer-Turek benchmark (DFG 2D-1 and 2D-2): the rod\n\
+         sits slightly off-centre in a channel 4.1 diameters wide, with a parabolic inflow.\n\
+         At Reynolds number 100 (Re = mean speed x diameter / viscosity) the wake is unstable: vortices peel\n\
+         off alternately from the top and bottom and drift downstream as a Karman vortex street. The\n\
+         HUD measures the shedding frequency from the lift's oscillation and the Strouhal number\n\
+         St = f D / U, compared with the benchmark (0.295-0.305). R switches to Re 20, where the wake is a\n\
+         steady pair of eddies, and the HUD shows its length against the benchmark.\n\
+         C_D and C_L are the drag and lift coefficients on the rod; the lift swings up and down as each\n\
+         vortex sheds.\n\
+         Method: lattice Boltzmann (D2Q9, two-relaxation-time collision), 440 x 84 nodes, 20 per diameter,\n\
+         bounce-back on the rod and walls. Colour shows vorticity (spin of the fluid) or speed (V key).\n\
+         'capped' means the computer cannot keep up with the requested speed, so steps were dropped.\n\
+         Not modelled: fine resolution near the rod, true incompressibility (Mach 0.17-0.26), 3D, the\n\
+         benchmark's short inlet (it reads St 0.30; the lab value is 0.287), gravity, a free surface.\n\
+         Keys: R toggles Re 100 / Re 20 (restarts), V toggles vorticity / speed colouring, UP/DOWN double\n\
+         or halve the speed (x0.25 to x16). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let (drag, lift) = drag_lift(&self.lattice);
+        let mut lines = vec![
+            format!("Reynolds number = {}", self.reynolds),
+            format!("mean inflow speed = {:.3} cm/s", 100.0 * self.mean_speed()),
+            format!("simulated time = {:.2} s", self.t),
+            format!("drag coefficient = {drag:.3}, lift coefficient = {lift:+.3}"),
+            format!("colouring = {}", if self.show_speed { "speed" } else { "vorticity" }),
+        ];
+        if let Some(period) = self.shedding_period {
+            lines.push(format!("shedding period = {period:.3} s"));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

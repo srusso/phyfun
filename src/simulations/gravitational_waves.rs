@@ -745,6 +745,65 @@ impl Simulation for GravitationalWaves {
         }
     }
 
+    fn describe(&self) -> String {
+        "Gravitational waves from binary stars. SI units inside, scenes in solar masses, Mpc and Hz.\n\
+         Two point masses on a circular orbit lose energy to gravitational waves (quadrupole formula,\n\
+         Peters 1964), so they spiral together: a(t)^4 = a0^4 - 4 beta t. The wave frequency is twice\n\
+         the orbital frequency and rises as f ~ tau^(-3/8) (tau = time to coalescence), with\n\
+         df/dt = (96/5) pi^(8/3) (G Mc / c^3)^(5/3) f^(11/3), Mc the chirp mass: the 'chirp'.\n\
+         Strain at distance D (face-on): h = (4/D) (G Mc / c^2)^(5/3) (pi f / c)^(2/3). At inclination i the\n\
+         two polarisations are h+ = h (1 + cos^2 i)/2 cos(Phi) and hx = h cos(i) sin(Phi).\n\
+         The point-mass formulas stop at the innermost stable circular orbit (a = 6 G M / c^2), called\n\
+         the merger here; the ringdown after it is a decaying cartoon, not computed.\n\
+         Scene 1: GW150914-like, black holes of 36 and 29 suns at 410 Mpc (the first detection; really\n\
+         about 0.2 s from 35 Hz to merger). Scene 2: GW170817-like, neutron stars of 1.46 and 1.27 suns at\n\
+         40 Mpc (really about 100 s from 24 Hz).\n\
+         Playback runs on a log scale of the time to merger and the drawn orbit turns at a calm 0.5-2\n\
+         turns per second; the numbers in the HUD (frequency, strain, separation, speed, how much a\n\
+         LIGO arm (4 km) changes, compared with a proton) are the real ones.\n\
+         Panels: the orbit from above with the waves spiralling out (orange and blue: space stretched one\n\
+         way or the other), the strain h(t) plot, and a ring of free particles squeezed and stretched\n\
+         by the + and x polarisations (amplitude enormously exaggerated).\n\
+         Scene 3: the Hulse-Taylor binary pulsar (1.44 + 1.39 suns, 7.75 h orbit, e = 0.617). Its orbit\n\
+         shrinks so the period drops by about 76 us per year; the cumulative shift of periastron time\n\
+         over 60 years is plotted, which matches general relativity (Nobel prize 1993).\n\
+         Keys: 1-3 choose the scene, R restarts, UP/DOWN change the playback speed (x1/4 to x8),\n\
+         I cycles the inclination (0, 30, 60, 90 deg), E cycles the ring exaggeration. It never ends;\n\
+         the inspirals restart after the merger."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        if self.scene == 2 {
+            return vec![
+                "scene = 3 Hulse-Taylor binary pulsar".to_string(),
+                format!("years since the start = {:.2} (of {HT_SPAN_YEARS})", self.years),
+                format!("cumulative periastron time shift = {:.3} s", Self::ht_shift(self.years)),
+                format!("orbital period derivative = {:.4e} s/s", Self::ht_period_derivative()),
+            ];
+        }
+        let inspiral = self.inspiral();
+        let binary = &inspiral.binary;
+        let a = self.separation();
+        let mut lines = vec![
+            format!("scene = {} ({})", self.scene + 1, inspiral.name),
+            format!("inclination = {} deg, playback x{}", INCLINATIONS[self.inclination], self.speed()),
+            format!("chirp mass = {:.3} Msun, total mass = {:.2} Msun", binary.chirp_mass() / M_SUN, binary.total_mass() / M_SUN),
+        ];
+        match self.since_merger {
+            None => {
+                let f = binary.wave_frequency(a);
+                lines.push(format!("separation = {:.1} km (ISCO {:.1} km)", a / 1e3, binary.isco() / 1e3));
+                lines.push(format!("wave frequency = {f:.2} Hz, chirp rate = {:.3e} Hz/s", binary.chirp_rate(f)));
+                lines.push(format!("orbital speed = {:.3} c", binary.speed_over_c(a)));
+                lines.push(format!("real time to merger = {:.4e} s", binary.coalescence_time(a) - binary.coalescence_time(binary.isco())));
+            }
+            Some(t) => lines.push(format!("merged {t:.2} s of playback ago (ringdown cartoon)")),
+        }
+        lines.push(format!("face-on strain h = {:.3e}", self.amplitude()));
+        lines
+    }
+
     fn draw(&self) {
         // Screen coordinates (y down) so that text and layout follow the window size.
         set_default_camera();

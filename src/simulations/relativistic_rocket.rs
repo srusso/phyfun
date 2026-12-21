@@ -118,14 +118,14 @@ impl RelativisticRocket {
         self.tau >= self.trip.tau_total()
     }
 
-    fn state(&self) -> State {
+    fn now(&self) -> State {
         self.trip.at(self.tau)
     }
 
     /// Position (0 to 1) along the log distance bar.
     /// What is happening on the trip, in words.
     fn caption(&self) -> String {
-        let now = self.state();
+        let now = self.now();
         let g = ACCELERATIONS[self.acceleration];
         let half = self.trip.tau_total() / 2.0;
         if self.tau == 0.0 {
@@ -233,7 +233,7 @@ impl Simulation for RelativisticRocket {
         let (w, h) = (screen_width(), screen_height());
         // Grows with the window, but not without limit on a big screen.
         let font = (18.0 * h / 600.0).min(28.0);
-        let now = self.state();
+        let now = self.now();
         let u = self.tau / self.trip.tau_total();
         let flip = self.tau > self.trip.tau_total() / 2.0;
         let ship_color = if flip { SKYBLUE } else { ORANGE };
@@ -373,6 +373,41 @@ impl Simulation for RelativisticRocket {
         )];
         lines.extend(wrap(&self.caption()));
         lines
+    }
+
+    fn describe(&self) -> String {
+        "A rocket that accelerates at constant proper acceleration (what the crew feels, 1 g by default)\n\
+         for half the way, flips, and decelerates for the other half, arriving at rest. Special\n\
+         relativity, c = 1, years and light-years; 1 g = 1.03 ly/yr^2. Everything is exact (hyperbolic\n\
+         motion): rapidity phi = a tau, beta = tanh phi, gamma = cosh phi, Earth time t = sinh(phi) / a,\n\
+         distance x = (cosh(phi) - 1) / a.\n\
+         The point: the speed never reaches c, but the crew's own time grows only logarithmically with\n\
+         distance. At 1 g: Alpha Centauri (4.37 ly) takes about 3.6 years on board and 6 on Earth;\n\
+         the galactic centre (26 000 ly) about 20 years on board; Andromeda (2.5 million ly) about 28;\n\
+         the edge of the observable universe (46.5 billion ly comoving, ignoring cosmic expansion) only\n\
+         about 48 years on board, while tens of billions of years pass on Earth.\n\
+         Display: the ship's clock and Earth's clock, speed and gamma, and a logarithmic distance bar\n\
+         from Earth to the destination. The playback runs in ship time, about 30 s per trip at 1x.\n\
+         Not modelled: fuel (the rocket equation makes this wildly impractical), cosmic expansion,\n\
+         interstellar dust, the crew's survival.\n\
+         Keys: 1-5 choose the destination (Alpha Centauri, Vega, galactic centre, Andromeda, edge of the\n\
+         universe); A cycles the acceleration (1 g, 2 g, 0.1 g); R restarts; UP/DOWN change the playback\n\
+         speed (0.125x to 16x). The final state stays on screen after arrival."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let now = self.now();
+        let destination = DESTINATIONS[self.destination];
+        vec![
+            format!("destination = {} at {} ly", destination.name, destination.distance),
+            format!("proper acceleration = {} g", ACCELERATIONS[self.acceleration]),
+            format!("ship time = {:.3} years of {:.3}", self.tau, self.trip.tau_total()),
+            format!("Earth time = {:.4e} years (trip total {:.4e})", now.t, self.trip.t_total()),
+            format!("distance from Earth = {:.4e} ly", now.x),
+            format!("rapidity = {:.3}, gamma = {:.4e}, 1 - beta = {:.3e}", now.phi, now.phi.cosh(), one_minus_beta(now.phi)),
+            format!("phase = {}", if self.arrived() { "arrived" } else if self.tau < self.trip.tau_total() / 2.0 { "accelerating" } else { "decelerating" }),
+        ]
     }
 }
 

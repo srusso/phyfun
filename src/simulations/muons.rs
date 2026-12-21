@@ -504,6 +504,42 @@ impl Simulation for Muons {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "Cosmic-ray muons and time dilation, the classic evidence for special relativity. SI units,\n\
+         drawn in km. Muons are made in the upper atmosphere (here uniformly between 10 and 20 km) and\n\
+         fly straight down at nearly c. At rest they decay with a mean lifetime of 2.197 us, in which light\n\
+         goes only 659 m, so without relativity almost none would reach the ground. With gamma = E / (m c^2)\n\
+         (m c^2 = 105.7 MeV) their clocks run gamma times slower in our frame, so the mean decay length is\n\
+         gamma beta c tau0: about 25 km at 4 GeV, and many reach the ground.\n\
+         2000 muons are drawn from a seeded random generator (birth height, a random proper lifetime from\n\
+         the exponential distribution, birth time within a 20 us window); each decays where its own\n\
+         clock says so. Flashes mark decays; the histogram on the right counts decays by altitude\n\
+         against the exact expectation. Energy losses in the air are ignored.\n\
+         R toggles relativity off: lifetimes are then not dilated, and the muons die within a km or two.\n\
+         F switches to the muon's point of view: in its frame its clock runs normally, but the atmosphere\n\
+         rushes up at it and is length-contracted by gamma, so the ground is close. The km ticks are\n\
+         shown contracted. Both frames give the same count reaching the ground, which is the point.\n\
+         Ground choice: 1 sea level, 2 a mountain top at 1910 m (Mount Washington, as in the Frisch-Smith\n\
+         1963 experiment, which compared muon rates there and at sea level).\n\
+         Keys: UP/DOWN choose the energy (1, 2, 4, 10, 100 GeV), R toggles time dilation, 1/2 choose the\n\
+         ground, F toggles the muon's view, N draws new muons. Changes restart the run."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let setup = &self.setup;
+        let (produced, reached, decayed) = self.counts();
+        vec![
+            format!("energy = {} GeV, gamma = {:.2}, beta = {:.6}", setup.energy, setup.gamma(), setup.beta()),
+            format!("time dilation = {}", if setup.relativistic { "on" } else { "off" }),
+            format!("ground altitude = {:.0} m", setup.ground),
+            format!("mean decay length = {:.2} km", setup.decay_length() / 1000.0),
+            format!("view = {}", if self.muon_view { "muon's frame" } else { "ground frame" }),
+            format!("muons so far: {produced} produced, {reached} reached the ground, {decayed} decayed in the air (of {MUON_COUNT})"),
+            format!("lab time = {:.2} us, seed = {}", self.t * 1e6, self.seed),
+        ]
+    }
 }
 
 #[cfg(test)]

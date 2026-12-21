@@ -373,6 +373,41 @@ impl Simulation for CoupledCarts {
             format!("energy {energy:.3} J   drift {drift:+.0e}"),
         ]
     }
+
+    fn describe(&self) -> String {
+        "Two carts on a frictionless track between two walls, joined to the walls and to each other by\n\
+         three springs: wall - k1 - cart 1 - k2 - cart 2 - k3 - wall. SI units. Defaults: masses 1 and 2 kg,\n\
+         springs 20, 10 and 30 N/m. The equations are linear: m1 x1'' = -k1 x1 + k2 (x2 - x1) and\n\
+         m2 x2'' = -k3 x2 - k2 (x2 - x1), with x the displacement from equilibrium.\n\
+         Any motion is a sum of two normal modes, found from the eigenvalues of the mass-weighted\n\
+         stiffness matrix: a slow one (carts moving the same way) and a fast one (in opposition). In a\n\
+         single mode both carts oscillate at one frequency with a fixed ratio x2/x1; otherwise the\n\
+         energy sloshes between the carts, though the share in each mode stays constant.\n\
+         The HUD shows each mode's frequency, shape ratio and share of the energy; the plot below shows\n\
+         recent displacements. Spring colours show stretch and compression.\n\
+         Integrator: velocity Verlet, step 1/960 s; the energy drift is a check.\n\
+         Starts: 1 cart 1 pulled aside, 2 cart 2 pulled, 3 the slow mode alone, 4 the fast mode alone.\n\
+         Not modelled: the springs' mass, friction, the turning of the wheels.\n\
+         Keys: 1-4 pick the start; LEFT/RIGHT select a spring or cart (highlighted); UP/DOWN change its\n\
+         spring constant (5-40 N/m) or mass (0.5-4 kg), which restarts; R restarts. It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let selected = match self.selected {
+            0 => "spring k1",
+            1 => "cart 1",
+            2 => "spring k2",
+            3 => "cart 2",
+            _ => "spring k3",
+        };
+        vec![
+            format!("displacements = {:+.3} m, {:+.3} m", self.x[0], self.x[1]),
+            format!("velocities = {:+.3} m/s, {:+.3} m/s", self.v[0], self.v[1]),
+            format!("selected part = {selected}"),
+            format!("start = {}", self.start.name()),
+        ]
+    }
 }
 
 #[cfg(test)]

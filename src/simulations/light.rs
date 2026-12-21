@@ -730,6 +730,53 @@ impl Simulation for Light {
         }
         lines
     }
+
+    fn describe(&self) -> String {
+        "Light drawn as its actual oscillating electric field (the out-of-plane component Ez, TE\n\
+         polarisation) in a window 18 x 12 micrometres. A red He-Ne laser beam (632.8 nm, about 3\n\
+         wavelengths wide) meets Schott N-BK7 glass (n = 1.515). Units: um and fs.\n\
+         The only physics is Maxwell's two curl equations on a grid, solved with Yee's FDTD scheme at 32\n\
+         cells per wavelength, plus a map of the refractive index, with absorbing layers (PML) at the\n\
+         edges. Everything else (refraction, partial reflection, total internal reflection, evanescent\n\
+         waves, tunnelling, focusing) emerges from it. Bright and dark bands are wave crests and troughs.\n\
+         The HUD measures the reflected and transmitted power fluxes once the light has settled, and\n\
+         compares them with textbook formulas (Fresnel equations, Snell's law, frustrated total internal\n\
+         reflection, thick-lens ray optics). 'measuring...' means it has not settled yet.\n\
+         Scene 1, refraction: vacuum to glass at an adjustable angle; the beam bends toward the normal and\n\
+         a few percent reflects.\n\
+         Scene 2, glass to vacuum: beyond the critical angle of 41.3 deg all the light reflects, and an\n\
+         evanescent wave decays just outside the surface.\n\
+         Scene 3, tunnelling: glass, a thin vacuum gap, glass, beyond the critical angle. With a gap smaller\n\
+         than about a wavelength, the evanescent wave reaches the second block and some light gets through\n\
+         (the optical analogue of quantum tunnelling).\n\
+         Scene 4, lens: a plano-convex N-BK7 lens of radius 4 um focuses the beam; the focus is compared with\n\
+         ray optics (differences come from diffraction, since the lens is only a few wavelengths across).\n\
+         Not modelled: the other polarisation (no Brewster angle), 3D (the lens is a cylinder), dispersion,\n\
+         absorption. The beam spreads by about 2 degrees, so some light leaks at large angles.\n\
+         Keys: 1-4 choose the scene; LEFT/RIGHT change the angle by 5 deg (0-60) in scenes 1-2, or the gap\n\
+         by 0.05 um (0-1) in scene 3; UP/DOWN double or halve the speed (fs per second). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let bench = &self.bench;
+        let scene = match bench.scene {
+            Scene::Refraction => "1 refraction (vacuum to glass)",
+            Scene::TotalReflection => "2 glass to vacuum",
+            Scene::Tunnelling => "3 tunnelling across a gap",
+            Scene::Lens => "4 lens",
+        };
+        let mut lines = vec![
+            format!("scene = {scene}"),
+            format!("angle of incidence = {:.0} deg", bench.angle),
+            format!("simulated time = {:.1} fs", bench.grid.step_count as f64 * DT),
+        ];
+        if bench.scene == Scene::Tunnelling {
+            lines.push(format!("vacuum gap = {:.2} um = {:.2} wavelengths", bench.gap, bench.gap / WAVELENGTH));
+        }
+        lines.push(format!("measurement ready = {}", bench.report.is_some()));
+        lines
+    }
 }
 
 #[cfg(test)]

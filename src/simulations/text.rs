@@ -2,6 +2,20 @@
 //! to fit the HUD.
 
 use macroquad::prelude::*;
+use std::cell::Cell;
+
+thread_local! {
+    static HUD_RIGHT: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// Right edge for HUD text, in pixels: the chat panel's left edge while it is open.
+pub fn set_hud_right(x: Option<f32>) {
+    HUD_RIGHT.with(|c| c.set(x));
+}
+
+fn hud_right() -> f32 {
+    HUD_RIGHT.with(|c| c.get()).unwrap_or_else(screen_width)
+}
 
 /// Size of label text, in pixels: a little bigger on big screens.
 pub fn label_size() -> f32 {
@@ -66,7 +80,7 @@ pub fn draw_label_px(at: Vec2, text: &str, color: Color, align: f32) {
 
 /// Splits `text` into HUD lines that fit the window's width.
 pub fn wrap(text: &str) -> Vec<String> {
-    let max = screen_width() - 40.0;
+    let max = hud_right() - 40.0;
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {

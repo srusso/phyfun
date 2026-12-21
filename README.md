@@ -38,13 +38,32 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 ### Running
 
 ```
-cargo run -- <simulation name or number>
+cargo run -- <simulation name or number> [--model <id>]
 ```
 
-Run without an argument to list the simulations. A simulation starts paused; press `SPACE` to pause and unpause.
+Run without an argument to list the simulations. A simulation starts paused; press `SPACE` or click to pause and unpause.
 
 ### Adding a simulation
 
 1. Create `src/simulations/<name>.rs` with a struct implementing `Simulation` (see `src/simulation.rs`). Draw in world coordinates (`world_bounds`) and put text in `hud`; `dt`, `time_scale` and `handle_input` are optional.
 2. Register it at the end of `SIMULATIONS` in `src/simulations/mod.rs`. Its number is its position in that list.
 3. Add it to the table under **Simulations** above.
+4. Optional, for the agent chat: override `describe()` (what the simulation shows, the model, the keys) and `state()` (live values the HUD doesn't show). See `slope.rs` for a short example. The chat works without them, since it also gets the README row, the HUD and the source.
+
+### Agent chat
+
+Tap `Ctrl` (`Control` on a Mac) to open a chat panel on the right and ask Claude what is going on in the simulation. Tap `Ctrl` again to close it. Answers stream in as they are written.
+
+```
+export ANTHROPIC_API_KEY=...   # a key from https://platform.claude.com
+cargo run -- double-pendulum --model claude-haiku-5-5
+```
+
+- Opening the panel pauses a running simulation and closing it resumes. Click the simulation (outside the panel) at any time to pause or resume it, even while typing.
+- While the panel is open it keeps the keyboard: `Enter` sends, `Shift+Enter` adds a line, `Esc` stops a reply (or closes the panel), `Up`/`Down` recall earlier messages, `PageUp`/`PageDown` or the wheel scroll, `Ctrl/Cmd+V` pastes, `Ctrl/Cmd+C` copies the last reply, `Ctrl+L` clears.
+- Commands: `/help`, `/model [id]`, `/models`, `/clear`, `/context` (shows what the next question would send), `/autopause [on|off]`, `/source [on|off]`.
+- Settings: `--model <id>` or `PHYFUN_CHAT_MODEL` (default `claude-opus-5-5`), `PHYFUN_CHAT_AUTOPAUSE=0` (don't pause when the panel opens), `PHYFUN_CHAT_SOURCE=0` (don't send the source), `PHYFUN_CHAT_DEBUG=1` (print token counts to stderr).
+- What is sent to Anthropic with each question: a snapshot (running, paused or finished, the HUD text and the simulation's extra state), the simulation's description, its README row, and, unless `/source off`, its source code without the tests. The earlier questions and answers of the session go along too; nothing is saved to disk. The API key is read from `ANTHROPIC_API_KEY` only and never printed.
+- Cost: a question typically costs a few cents on Opus and much less on Haiku (the system prompt is cached after the first question).
+- On Opus, Sonnet and Fable models, server-side refusal fallback is on: if Claude's safety classifiers decline a question, the API retries it on a fallback model and the panel says so.
+- Only Anthropic is supported for now; the provider code in `src/chat/provider/` is a small seam for adding others.

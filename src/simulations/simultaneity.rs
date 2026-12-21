@@ -1005,6 +1005,73 @@ impl Simulation for Simultaneity {
         lines.extend(self.caption());
         lines
     }
+
+    fn describe(&self) -> String {
+        "Special relativity, c = 1. Lengths are in metres and times in metres of light travel (1 m = 3.34 ns).\n\
+         Frame S is the platform (or barn); frame S' is the train (or pole), moving along +x at speed beta\n\
+         relative to S. Events are stored in S and shown in the viewing frame through the Lorentz boost\n\
+         t' = gamma (t - beta x), x' = gamma (x - beta t). The top of the screen is a movie of the scene, the\n\
+         bottom a Minkowski (spacetime) diagram with light lines at 45 degrees, the S axes and the tilted S'\n\
+         axes, and the viewing frame's 'now' line (horizontal in S, tilted in S').\n\
+         Scene 1, Lightning on a train: lightning hits both ends of a 200 m train (in S) at t = 0 in S. The\n\
+         flashes spread at c. The observer in the middle of the train meets the front flash first, because\n\
+         the train is moving toward it. On the platform the strikes are simultaneous; in the train frame the\n\
+         front strike happens first, by 2 gamma beta 100 m of light travel, and the observer, who is at\n\
+         rest there and in the middle, sees the front flash first because it really was earlier.\n\
+         Scene 2, Barn and pole: a 20 m pole (at rest) goes through a 10 m barn with a door at each end,\n\
+         at beta 0.88-0.99. In the barn frame the pole is contracted to 20/gamma m and fits inside, so both\n\
+         doors can be shut at the same time. In the pole frame the barn is contracted instead and is much\n\
+         shorter than the pole, and the doors shut at different times (the gap is gamma beta L_barn), so\n\
+         there is no contradiction.\n\
+         Scene 3, Light clocks: a photon bounces between two mirrors 1 m of light travel round trip. In\n\
+         the viewing frame the moving clock's photon zigzags along a longer path, so it ticks gamma times\n\
+         more slowly (time dilation); the tick counters show it.\n\
+         Keys: 1, 2, 3 choose the scene, UP/DOWN change beta (steps of 0.05, or 0.01 in the barn scene),\n\
+         F switches the viewing frame between platform/barn and train/pole. The movie loops with a short\n\
+         pause at the end, and a change of beta or frame keeps the movie at the same progress.\n\
+         Beta ranges: lightning 0.1-0.8 (default 0.6), barn 0.88-0.99 (default 0.9), clocks 0.1-0.95 (0.6)."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let beta = self.beta();
+        let timeline = self.timeline();
+        let view = self.view();
+        let mut lines = vec![
+            format!("scene = {}", self.scene.name()),
+            format!("beta = {beta:.2}, gamma = {:.3}", gamma(beta)),
+            format!("viewing frame = {}", self.view_name()),
+            format!("movie time in the viewing frame = {:.1} m of light travel (from {:.1} to {:.1})", self.tau, timeline.start, timeline.end),
+        ];
+        // Event times in the viewing frame, in metres of light travel and nanoseconds.
+        let mut event = |name: &str, e: Ev| {
+            let t = view.boost(e).t;
+            lines.push(format!("{name}: t = {t:.1} m = {:.1} ns", ns(t)));
+        };
+        match self.scene {
+            Scene::Lightning => {
+                event("front strike", front_strike());
+                event("rear strike", rear_strike());
+                event("front flash reaches the middle of the train", front_meeting(beta));
+                event("rear flash reaches the middle of the train", rear_meeting(beta));
+            }
+            Scene::Barn => {
+                let (exit_shut, exit_open) = door_events(beta, BARN_LEN);
+                let (entrance_shut, entrance_open) = door_events(beta, 0.0);
+                event("entrance door shuts", entrance_shut);
+                event("exit door shuts", exit_shut);
+                event("entrance door reopens", entrance_open);
+                event("exit door reopens", exit_open);
+                lines.push(format!("pole length in the barn frame = {:.2} m (barn is {BARN_LEN} m)", POLE_LEN / gamma(beta)));
+            }
+            Scene::Clocks => {
+                let [platform, train] = self.clock_velocities();
+                lines.push(format!("platform clock ticks = {}", clock_ticks(platform, self.tau)));
+                lines.push(format!("train clock ticks = {}", clock_ticks(train, self.tau)));
+            }
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

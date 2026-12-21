@@ -36,4 +36,17 @@ pub trait Simulation {
     fn hud(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// What this simulation shows, for the agent chat: the physics, model and approximations,
+    /// units, scenes and keys. Plain ASCII text. The chat still works without it (it also gets
+    /// the README line, the HUD and, optionally, the source code).
+    fn describe(&self) -> String {
+        String::new()
+    }
+
+    /// Live values the HUD doesn't show, as "name = value unit" lines, for the agent chat. Called
+    /// once per question. Must not call macroquad drawing or text functions.
+    fn state(&self) -> Vec<String> {
+        Vec::new()
+    }
 }

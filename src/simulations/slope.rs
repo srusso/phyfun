@@ -67,4 +67,31 @@ impl Simulation for Slope {
     fn hud(&self) -> Vec<String> {
         vec![format!("t = {:.2} s", self.t), format!("v = {:.2} m/s", self.v)]
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "A square block slides down a frictionless 30 degree slope, starting from rest at the top.\n\
+             The slope is {SLOPE_LENGTH} m long and gravity is g = {G} m/s^2 (SI units, real time).\n\
+             Only the component of gravity along the slope accelerates the block: a = g sin(theta),\n\
+             about 4.9 m/s^2, constant. The normal force cancels the perpendicular component, so the\n\
+             block neither lifts off nor sinks in. There is no friction and no air drag.\n\
+             Integrator: semi-implicit Euler (v is updated first, then the position along the slope\n\
+             with the new v), step 1/120 s. Exact results: v = a t and distance = a t^2 / 2.\n\
+             The HUD shows t and v. The simulation ends when the block reaches the bottom.\n\
+             The mass does not matter: a heavier block would slide exactly the same way.\n\
+             Keys: only the common ones (SPACE or click to pause, Q to quit).\n\
+             Worth watching: the speed grows linearly with time, while the distance grows with t^2,\n\
+             so the block covers most of the slope in the last part of the slide."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let a = G * ANGLE.sin();
+        vec![
+            format!("distance along slope = {:.2} m (of {END:.2} m)", self.s),
+            format!("acceleration = {a:.2} m/s^2"),
+            format!("kinetic energy per kg = {:.2} J/kg", 0.5 * self.v * self.v),
+            format!("potential energy lost per kg = {:.2} J/kg", G * (self.s - BLOCK_SIZE / 2.0) * ANGLE.sin()),
+        ]
+    }
 }

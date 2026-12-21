@@ -38,7 +38,7 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 ### Running
 
 ```
-cargo run -- <simulation name or number> [--model <id>]
+cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code]
 ```
 
 Run without an argument to list the simulations. A simulation starts paused; press `SPACE` or click to pause and unpause.
@@ -54,16 +54,23 @@ Run without an argument to list the simulations. A simulation starts paused; pre
 
 Tap `Ctrl` (`Control` on a Mac) to open a chat panel on the right and ask Claude what is going on in the simulation. Tap `Ctrl` again to close it. Answers stream in as they are written.
 
+It reaches Claude in one of two ways:
+
+- **Claude Code**, on your Claude subscription: install [Claude Code](https://claude.com/claude-code) and log in by running `claude` once. Each question runs `claude --print` with no tools, so it can only answer.
+- **The Anthropic API**, billed per question: set `ANTHROPIC_API_KEY` to a key from https://platform.claude.com.
+
+With a key set the API is used, otherwise Claude Code if it is installed. `--provider api|claude-code` (or `PHYFUN_CHAT_PROVIDER`) chooses explicitly.
+
 ```
-export ANTHROPIC_API_KEY=...   # a key from https://platform.claude.com
 cargo run -- double-pendulum --model claude-haiku-5-5
 ```
 
 - Opening the panel pauses a running simulation and closing it resumes. Click the simulation (outside the panel) at any time to pause or resume it, even while typing.
 - While the panel is open it keeps the keyboard: `Enter` sends, `Shift+Enter` adds a line, `Esc` stops a reply (or closes the panel), `Up`/`Down` recall earlier messages, `PageUp`/`PageDown` or the wheel scroll, `Ctrl/Cmd+V` pastes, `Ctrl/Cmd+C` copies the last reply, `Ctrl+L` clears.
-- Commands: `/help`, `/model [id]`, `/models`, `/clear`, `/context` (shows what the next question would send), `/autopause [on|off]`, `/source [on|off]`.
+- Ask which simulations there are, or to switch to one ("show me the twin paradox"), and Claude switches. `/sims` lists them and `/sim <name or number>` switches directly. The new simulation starts paused, and the conversation with Claude starts afresh.
+- Commands: `/help`, `/sims`, `/sim <name or number>`, `/model [id]`, `/models`, `/clear`, `/context` (shows what the next question would send), `/autopause [on|off]`, `/source [on|off]`.
 - Settings: `--model <id>` or `PHYFUN_CHAT_MODEL` (default `claude-opus-5-5`), `PHYFUN_CHAT_AUTOPAUSE=0` (don't pause when the panel opens), `PHYFUN_CHAT_SOURCE=0` (don't send the source), `PHYFUN_CHAT_DEBUG=1` (print token counts to stderr).
-- What is sent to Anthropic with each question: a snapshot (running, paused or finished, the HUD text and the simulation's extra state), the simulation's description, its README row, and, unless `/source off`, its source code without the tests. The earlier questions and answers of the session go along too; nothing is saved to disk. The API key is read from `ANTHROPIC_API_KEY` only and never printed.
-- Cost: a question typically costs a few cents on Opus and much less on Haiku (the system prompt is cached after the first question).
-- On Opus, Sonnet and Fable models, server-side refusal fallback is on: if Claude's safety classifiers decline a question, the API retries it on a fallback model and the panel says so.
-- Only Anthropic is supported for now; the provider code in `src/chat/provider/` is a small seam for adding others.
+- What is sent to Anthropic with each question: a snapshot (running, paused or finished, the HUD text and the simulation's extra state), the simulation's description, its README row, the list of all simulations, and, unless `/source off`, its source code without the tests. The earlier questions and answers of the session go along too; nothing is saved to disk. The API key is read from `ANTHROPIC_API_KEY` only and never printed.
+- Cost with an API key: a question typically costs a few cents on Opus and much less on Haiku (the system prompt is cached after the first question). Through Claude Code it counts against your subscription's usage limits instead.
+- With the API, on Opus, Sonnet and Fable models, server-side refusal fallback is on: if Claude's safety classifiers decline a question, the API retries it on a fallback model and the panel says so.
+- Only Claude is supported for now; the provider code in `src/chat/provider/` is a small seam for adding other providers.

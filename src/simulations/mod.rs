@@ -93,6 +93,16 @@ pub fn list() -> String {
         .join("\n")
 }
 
+/// One "number. name: what it shows" line per simulation, for the agent chat.
+pub fn catalogue() -> String {
+    SIMULATIONS
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| format!("{}. {}: {}", i + 1, entry.name, readme_line(entry.name).unwrap_or("")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The "What it shows" cell of this simulation's row in README.md, for the agent chat.
 pub fn readme_line(name: &str) -> Option<&'static str> {
     readme_line_in(include_str!("../../README.md"), name)

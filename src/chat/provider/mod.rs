@@ -1,8 +1,10 @@
 //! The provider seam: everything that differs between chat APIs (URL, headers, request body,
 //! stream decoding, error messages) lives behind `Provider`. Only Anthropic exists for now; a
-//! new provider is one file here plus one line in `config.rs`.
+//! new provider is one file here plus one line in `config.rs`. `claude_code` is not an HTTP
+//! provider: it runs the Claude Code command instead (see `config::Backend`).
 
 pub mod anthropic;
+pub mod claude_code;
 
 use std::fmt;
 

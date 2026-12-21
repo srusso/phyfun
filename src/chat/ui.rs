@@ -164,10 +164,11 @@ pub fn draw(chat: &mut Chat, state: &mut UiState, now: f64) {
     let baseline = PAD + CHAT_SIZE;
     draw_text("Agent chat", left, baseline, CHAT_SIZE, WHITE);
     let model_x = left + measure("Agent chat  ");
-    draw_text(&chat.config.model, model_x, baseline, CHAT_SIZE, GRAY);
+    let model = chat.model_label();
+    draw_text(&model, model_x, baseline, CHAT_SIZE, GRAY);
     if chat.is_streaming() {
         let spinner = ["|", "/", "-", "\\"][(now * 10.0) as usize % 4];
-        let x = model_x + measure(&format!("{}  ", chat.config.model));
+        let x = model_x + measure(&format!("{model}  "));
         draw_text(spinner, x, baseline, CHAT_SIZE, GRAY);
     } else if let Some(usage) = chat.usage {
         let text = format_usage(usage.input_tokens, usage.output_tokens);

@@ -11,11 +11,12 @@ pub mod sse;
 pub mod ui;
 pub mod worker;
 
-use config::Config;
+use crate::simulations;
+use config::{Backend, Config};
 use input::{InputField, VisualLine};
 use layout::{Line, LineKind, Measure};
 use prompt::{Exchange, RunStatus, SystemInfo};
-use provider::{ChatEvent, Request, StopReason, Usage};
+use provider::{ChatEvent, Request, StopReason, Usage, claude_code};
 use worker::Pending;
 
 /// History sent to the model, in characters (the system prompt is not part of it).
@@ -28,7 +29,8 @@ const AUTOPAUSE_NOTE: &str = "(paused - click the simulation to resume)";
 const HELP: &str = "Keys: Enter send, Shift+Enter newline, Esc stop or close, Ctrl tap close,\n\
 Up/Down earlier messages, PageUp/PageDown or wheel scroll, Ctrl/Cmd+C copy last reply,\n\
 Ctrl/Cmd+V paste, Ctrl+L clear. Click the simulation to pause or resume it.\n\
-Commands: /help, /model [id], /models, /clear, /context, /autopause [on|off], /source [on|off]";
+Commands: /help, /sims, /sim <name or number>, /model [id], /models, /clear, /context,\n\
+/autopause [on|off], /source [on|off]";
 
 /// A key press the panel understands, already decoded by `ui.rs`.
 #[derive(Debug, Clone, PartialEq)]
@@ -156,11 +158,16 @@ pub struct Chat {
     fallbacks_ok: bool,
     welcomed: bool,
     spawner: Box<dyn Fn(Request) -> Pending>,
+    /// A simulation to switch to, for main.rs to pick up with `take_switch`.
+    switch_to: Option<(usize, &'static simulations::Entry)>,
 }
 
 impl Chat {
     pub fn new(config: Config, info: SystemInfo) -> Self {
-        let spawner = Box::new(|req: Request| worker::spawn(config::provider(), req));
+        let spawner: Box<dyn Fn(Request) -> Pending> = match config.backend {
+            Backend::Api => Box::new(|req: Request| worker::spawn(config::provider(), req)),
+            Backend::ClaudeCode => Box::new(worker::spawn_claude_code),
+        };
         Self::with_spawner(config, info, spawner)
     }
 
@@ -184,6 +191,7 @@ impl Chat {
             fallbacks_ok: true,
             welcomed: false,
             spawner,
+            switch_to: None,
         }
     }
 
@@ -191,8 +199,24 @@ impl Chat {
         self.pending.is_some()
     }
 
-    pub fn has_key(&self) -> bool {
-        self.config.key().is_some()
+    /// Whether questions can be sent (an API key, or Claude Code).
+    pub fn ready(&self) -> bool {
+        self.config.ready()
+    }
+
+    /// The model, and the route when it isn't the API, for the panel's header.
+    pub fn model_label(&self) -> String {
+        match self.config.backend {
+            Backend::Api => self.config.model.clone(),
+            Backend::ClaudeCode => format!("{} via Claude Code", self.config.model),
+        }
+    }
+
+    fn models_help(&self) -> &'static str {
+        match self.config.backend {
+            Backend::Api => config::provider().models_help(),
+            Backend::ClaudeCode => claude_code::MODELS_HELP,
+        }
     }
 
     /// How the snapshot describes the simulation.
@@ -209,6 +233,32 @@ impl Chat {
     }
 
     /// The user paused or resumed by hand: their choice wins over autopause.
+    /// The simulation the user asked to switch to, once.
+    pub fn take_switch(&mut self) -> Option<(usize, &'static simulations::Entry)> {
+        self.switch_to.take()
+    }
+
+    /// main.rs has switched to another simulation (paused). The visible transcript stays; the
+    /// conversation sent to Claude starts afresh, since it was about the old simulation.
+    pub fn switched(&mut self, info: SystemInfo) {
+        self.stop_streaming();
+        let text = format!("Now showing {} {}. Ask away: this is a fresh conversation about it.", info.number, info.name);
+        self.info = info;
+        self.exchanges.clear();
+        self.usage = None;
+        self.note(&text);
+        // Closing the panel then starts it, as if the panel had paused it.
+        self.paused_by_chat = self.open && self.config.autopause;
+    }
+
+    /// Asks main.rs to switch to the simulation named or numbered `query`.
+    fn request_switch(&mut self, query: &str) {
+        match simulations::find(query) {
+            Some(found) => self.switch_to = Some(found),
+            None => self.note(&format!("no simulation called \"{query}\"; /sims lists them")),
+        }
+    }
+
     pub fn manual_toggle(&mut self) {
         self.paused_by_chat = false;
     }
@@ -238,7 +288,7 @@ impl Chat {
         if !self.welcomed {
             self.welcomed = true;
             self.note(WELCOME);
-            if !self.has_key() {
+            if !self.ready() {
                 self.entries.push(Entry::new(EntryKind::Note, no_key_note()));
             }
         }
@@ -296,7 +346,13 @@ impl Chat {
                         StopReason::Refusal => self.entries[i].suffix = " [Claude declined to answer this]".into(),
                         _ => {}
                     }
-                    let text = self.entries[i].raw.clone();
+                    let mut text = self.entries[i].raw.clone();
+                    // A reply can end with "SWITCH: <name>": hide that line and switch.
+                    if let Some((shown, name)) = prompt::split_switch(&text) {
+                        self.entries[i].raw = shown.clone();
+                        text = shown;
+                        self.request_switch(&name);
+                    }
                     if let Some(exchange) = self.exchanges.last_mut() {
                         exchange.reply = Some(text).filter(|t| !t.is_empty());
                     }
@@ -387,10 +443,12 @@ impl Chat {
         if self.is_streaming() {
             return; // the input shows "(waiting for reply, Esc to stop)"
         }
-        let Some(key) = self.config.key().map(str::to_string) else {
+        if !self.ready() {
             self.entries.push(Entry::new(EntryKind::Note, no_key_note()));
             return;
-        };
+        }
+        // Claude Code signs in by itself and needs no key.
+        let key = self.config.key().unwrap_or("").to_string();
         self.input.take();
         self.entries.push(Entry::new(EntryKind::User, &text));
         // The snapshot goes in this user turn, not in the system prompt: the system prompt then
@@ -429,7 +487,15 @@ impl Chat {
         let argument = parts.next();
         match name {
             "/help" => self.note(HELP),
-            "/models" => self.note(config::provider().models_help()),
+            "/sims" => {
+                let text = format!("{}\nSwitch with /sim <name or number>, or just ask.", self.info.catalogue);
+                self.note(&text);
+            }
+            "/sim" => match argument {
+                Some(query) => self.request_switch(query),
+                None => self.note("usage: /sim <name or number>; /sims lists them"),
+            },
+            "/models" => self.note(self.models_help()),
             "/model" => match argument {
                 Some(id) => {
                     self.stop_streaming();
@@ -437,7 +503,7 @@ impl Chat {
                     self.note(&format!("model set to {id}"));
                 }
                 None => {
-                    let text = format!("model: {}\n{}", self.config.model, config::provider().models_help());
+                    let text = format!("model: {}\n{}", self.model_label(), self.models_help());
                     self.note(&text);
                 }
             },
@@ -481,7 +547,9 @@ fn parse_on_off(argument: Option<&str>) -> Option<bool> {
 
 fn no_key_note() -> String {
     format!(
-        "Set {} and restart to chat. Get a key at https://platform.claude.com (or sign in with \"ant auth login\" and set the key it shows).",
+        "Set {} and restart to chat. Get a key at https://platform.claude.com.\n\
+         Or, to use your Claude subscription instead, install Claude Code (https://claude.com/claude-code), \
+         log in by running `claude` once, and restart.",
         config::provider().key_env()
     )
 }
@@ -558,11 +626,18 @@ mod tests {
     type Sent = Rc<RefCell<Vec<(Request, Sender<ChatEvent>)>>>;
 
     fn info() -> SystemInfo {
-        SystemInfo { number: 1, name: "slope".into(), readme_line: "A block.".into(), describe: String::new(), source: "src".into() }
+        SystemInfo {
+            number: 1,
+            name: "slope".into(),
+            readme_line: "A block.".into(),
+            describe: String::new(),
+            source: "src".into(),
+            catalogue: "1. slope: A block.".into(),
+        }
     }
 
     fn chat(key: Option<&str>) -> (Chat, Sent) {
-        let mut config = Config::read(None, &|_| None);
+        let mut config = Config::read(None, Some(Backend::Api), &|_| None, false);
         if let Some(key) = key {
             config = config.with_key(key);
         }
@@ -623,6 +698,34 @@ mod tests {
         let reply = last(&chat);
         assert_eq!((reply.raw.as_str(), reply.suffix.as_str()), ("Because", " [cut off]"));
         assert_eq!(chat.usage.unwrap().output_tokens, 220);
+    }
+
+    #[test]
+    fn sim_command_and_a_switch_line_ask_main_to_switch() {
+        let (mut chat, sent) = chat(Some("k"));
+        open(&mut chat, true);
+        type_text(&mut chat, "/sim muons");
+        assert_eq!(chat.take_switch().map(|(n, e)| (n, e.name)), simulations::find("muons").map(|(n, e)| (n, e.name)));
+        assert!(chat.take_switch().is_none());
+        type_text(&mut chat, "/sim nothing-like-this");
+        assert!(chat.take_switch().is_none() && last(&chat).raw.contains("/sims"));
+
+        type_text(&mut chat, "show me the twin paradox");
+        let tx = sent.borrow()[0].1.clone();
+        tx.send(ChatEvent::Delta("Switching to the twins.\nSWITCH: twin-paradox".into())).unwrap();
+        tx.send(ChatEvent::Done { stop: StopReason::EndTurn, usage: None }).unwrap();
+        keys(&mut chat, vec![]);
+        assert_eq!(last(&chat).raw, "Switching to the twins.");
+        let (number, entry) = chat.take_switch().expect("no switch");
+        assert_eq!(entry.name, "twin-paradox");
+
+        // main.rs switches: the history sent to Claude starts afresh, the transcript stays.
+        let info = SystemInfo { number, name: entry.name.into(), ..info() };
+        chat.switched(info);
+        assert!(last(&chat).raw.contains("twin-paradox"));
+        assert!(chat.exchanges.is_empty());
+        // The panel paused the first simulation, so closing it starts the new one.
+        assert_eq!(open(&mut chat, false).pause, Some(PauseAction::Resume));
     }
 
     #[test]

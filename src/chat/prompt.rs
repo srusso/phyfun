@@ -77,6 +77,23 @@ pub struct SystemInfo {
     pub describe: String,
     /// The source file with its tests cut off.
     pub source: String,
+    /// Every simulation, one "number. name: what it shows" line each, so the chat can list them
+    /// and switch.
+    pub catalogue: String,
+}
+
+/// The line a reply ends with to switch simulations, e.g. "SWITCH: muons".
+pub const SWITCH_PREFIX: &str = "SWITCH:";
+
+/// Splits a reply into its text and the simulation named by a final "SWITCH: <name>" line.
+pub fn split_switch(reply: &str) -> Option<(String, String)> {
+    let trimmed = reply.trim_end();
+    let (before, last) = match trimmed.rfind('\n') {
+        Some(i) => (&trimmed[..i], &trimmed[i + 1..]),
+        None => ("", trimmed),
+    };
+    let name = last.trim().strip_prefix(SWITCH_PREFIX)?.trim().trim_matches('`');
+    (!name.is_empty()).then(|| (before.trim_end().to_string(), name.to_string()))
 }
 
 pub fn system_prompt(info: &SystemInfo, include_source: bool) -> String {
@@ -109,12 +126,22 @@ How to answer:
   in the description, the HUD and the source.
 - Talk about the physics, not the code, unless the user asks about the code.
 
+## All simulations
+The user can switch to any of these, by typing /sim <name or number> or by asking you:
+{catalogue}
+
+If the user asks you to switch (open, show, go to, try) another simulation, reply with one short
+sentence and make the last line of the reply exactly "{prefix} <name>", using the name from the
+list above. The app then switches. Never write that line in any other case.
+
 ## About this simulation
 {describe}
 "##,
         name = info.name,
         number = info.number,
         readme = info.readme_line,
+        catalogue = info.catalogue,
+        prefix = SWITCH_PREFIX,
     );
     if include_source {
         prompt.push_str("\n## Source code\n");
@@ -212,7 +239,27 @@ mod tests {
             readme_line: "Two lightning flashes.".into(),
             describe: "Scene 1 is lightning.".into(),
             source: "fn main() {}".into(),
+            catalogue: "1. slope: A block.\n23. simultaneity: Two lightning flashes.".into(),
         }
+    }
+
+    #[test]
+    fn system_prompt_lists_every_simulation_and_how_to_switch() {
+        let prompt = system_prompt(&info(), false);
+        assert!(prompt.contains("1. slope: A block."));
+        assert!(prompt.contains("\"SWITCH: <name>\""));
+    }
+
+    #[test]
+    fn a_final_switch_line_is_split_off() {
+        assert_eq!(
+            split_switch("Sure, switching to the muons.\nSWITCH: muons\n"),
+            Some(("Sure, switching to the muons.".into(), "muons".into()))
+        );
+        assert_eq!(split_switch("SWITCH: `twin-paradox`"), Some((String::new(), "twin-paradox".into())));
+        assert_eq!(split_switch("Type SWITCH: muons to switch.\nOr not."), None);
+        assert_eq!(split_switch("SWITCH:"), None);
+        assert_eq!(split_switch("no switch here"), None);
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod simulations;
 
 use macroquad::prelude::*;
 use chat::prompt::{Snapshot, SystemInfo};
+use chat::config::Backend;
 use chat::{Chat, Ctx, PauseAction};
 use simulation::Simulation;
 
@@ -15,35 +16,45 @@ fn main() {
     let Some((number, entry)) = simulations::find(query) else {
         usage(&format!("unknown simulation '{query}'"));
     };
-    // Optional `--model <id>` for the agent chat; the flag wins over PHYFUN_CHAT_MODEL.
+    // Optional `--model <id>` and `--provider api|claude-code` for the agent chat; the flags win
+    // over PHYFUN_CHAT_MODEL and PHYFUN_CHAT_PROVIDER.
     let mut model = None;
+    let mut provider = None;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--model" => match rest.next() {
-                Some(id) => model = Some(id.clone()),
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (arg.as_str(), None),
+        };
+        let mut value = || inline.clone().or_else(|| rest.next().cloned());
+        match name {
+            "--model" => match value() {
+                Some(id) => model = Some(id),
                 None => usage("--model needs a model id"),
             },
-            other => match other.strip_prefix("--model=") {
-                Some(id) => model = Some(id.to_string()),
-                None => usage(&format!("unknown argument '{other}'")),
+            "--provider" => match value().as_deref().and_then(Backend::parse) {
+                Some(backend) => provider = Some(backend),
+                None => usage("--provider needs api or claude-code"),
             },
+            other => usage(&format!("unknown argument '{other}'")),
         }
     }
 
     let title = format!("phyfun - {}", entry.name);
     let conf = Conf {
         window_title: title.clone(),
-        window_width: 900,
-        window_height: 600,
+        // A big window, so the text in the corners takes a small share of it. It fits a 14"
+        // laptop screen (1512 x 982 points) with room for the menu bar and the title bar.
+        window_width: 1400,
+        window_height: 860,
         ..Default::default()
     };
-    macroquad::Window::from_config(conf, run(number, entry, title, model));
+    macroquad::Window::from_config(conf, run(number, entry, title, model, provider));
 }
 
 fn usage(error: &str) -> ! {
     eprintln!("error: {error}\n");
-    eprintln!("usage: cargo run -- <simulation name or number> [--model <id>]\n");
+    eprintln!("usage: cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code]\n");
     eprintln!("simulations:\n{}", simulations::list());
     std::process::exit(1);
 }
@@ -89,21 +100,31 @@ impl RunState {
     }
 }
 
-async fn run(number: usize, entry: &'static simulations::Entry, title: String, model: Option<String>) {
-    let create = entry.create;
-    // Full screen, so the text in the corners takes a small share of it.
-    set_fullscreen(true);
-    let mut sim = create();
-    let mut state = RunState { paused: true, finished: false, lag: 0.0, wall_s: 0.0, running_s: 0.0 }; // start paused
-
-    let info = SystemInfo {
+/// What the chat's system prompt says about simulation `number`.
+fn system_info(number: usize, entry: &simulations::Entry, sim: &dyn Simulation) -> SystemInfo {
+    SystemInfo {
         number,
         name: entry.name.to_string(),
         readme_line: simulations::readme_line(entry.name).unwrap_or("").to_string(),
         describe: sim.describe(),
         source: simulations::source_without_tests(entry.source).to_string(),
-    };
-    let mut chat = Chat::new(chat::config::Config::from_process(model), info);
+        catalogue: simulations::catalogue(),
+    }
+}
+
+/// A simulation starts paused, at time 0.
+fn fresh_state() -> RunState {
+    RunState { paused: true, finished: false, lag: 0.0, wall_s: 0.0, running_s: 0.0 }
+}
+
+async fn run(number: usize, entry: &'static simulations::Entry, title: String, model: Option<String>, provider: Option<Backend>) {
+    let mut title = title;
+    let mut create = entry.create;
+    let mut sim = create();
+    let mut state = fresh_state();
+
+    let info = system_info(number, entry, sim.as_ref());
+    let mut chat = Chat::new(chat::config::Config::from_process(model, provider), info);
     let mut chat_ui = chat::ui::UiState::default();
     let mut last_hud: Vec<String> = Vec::new(); // what the HUD showed, for the chat's snapshot
 
@@ -145,6 +166,15 @@ async fn run(number: usize, entry: &'static simulations::Entry, title: String, m
             Some(PauseAction::Pause) => state.paused = true,
             Some(PauseAction::Resume) => state.paused = false,
             None => {}
+        }
+        // The chat asked for another simulation (/sim, or Claude on the user's request).
+        if let Some((number, entry)) = chat.take_switch() {
+            create = entry.create;
+            sim = create();
+            state = fresh_state();
+            title = format!("phyfun - {}", entry.name);
+            last_hud.clear();
+            chat.switched(system_info(number, entry, sim.as_ref()));
         }
         if !result.captured {
             if is_key_pressed(KeyCode::Q) {

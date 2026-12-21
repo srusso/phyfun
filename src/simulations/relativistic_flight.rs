@@ -14,6 +14,9 @@ use super::text::{draw_label_px, draw_labels, label, wrap, Label};
 // rate, so the view changes smoothly all the way up to beta = 0.99999 (phi = 6.1).
 const MAX_RAPIDITY: f64 = 6.1;
 const RAPIDITY_RATE: f64 = 0.6; // per real second while UP/DOWN is held
+// The demo (`--record`) speeds up by itself to beta = tanh(2.65) = 0.99.
+const DEMO_RAPIDITY_RATE: f64 = 0.27;
+const DEMO_MAX_RAPIDITY: f64 = 2.65;
 
 /// Simulated seconds per real second, so that flying through the scenes doesn't take forever.
 const TIME_SCALE: f64 = 4.0;
@@ -90,6 +93,8 @@ pub struct RelativisticFlight {
     tau: f64,
     stars: Vec<Star>,
     near_stars: Vec<NearStar>,
+    /// Demo only: speed up by itself, as if UP were held.
+    accelerating: bool,
 }
 
 // ---- Physics -------------------------------------------------------------------------------
@@ -240,6 +245,7 @@ impl RelativisticFlight {
             tau: 0.0,
             stars: make_stars(),
             near_stars: make_near_stars(),
+            accelerating: false,
         }
     }
 
@@ -488,6 +494,10 @@ impl RelativisticFlight {
 
 impl Simulation for RelativisticFlight {
     fn step(&mut self, dt: f64) {
+        if self.accelerating {
+            // DEMO_RAPIDITY_RATE per real second, like holding UP but slower.
+            self.rapidity = (self.rapidity + DEMO_RAPIDITY_RATE * dt / TIME_SCALE).min(DEMO_MAX_RAPIDITY);
+        }
         self.t += dt;
         self.tau += dt / gamma(self.beta());
         self.ship_z += self.beta() * dt;
@@ -502,6 +512,13 @@ impl Simulation for RelativisticFlight {
 
     fn time_scale(&self) -> f64 {
         TIME_SCALE
+    }
+
+    /// Flying down the cube lattice, speeding up from 0.3c to 0.99c.
+    fn demo(&mut self) -> f32 {
+        *self = Self::scene(Scene::Lattice, 0.3f64.atanh(), true);
+        self.accelerating = true;
+        10.0
     }
 
     fn world_bounds(&self) -> Rect {

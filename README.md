@@ -2,6 +2,14 @@
 
 Physics simulations, written for fun in Rust with [macroquad](https://github.com/not-fl3/macroquad).
 
+![Flying down a lattice of cubes while speeding up from 0.3c to 0.99c: aberration pulls everything forward, straight edges bend and the light ahead turns blue](docs/relativistic-flight.gif)
+
+*`relativistic-flight`: what you would really see flying through a lattice of cubes from 0.3c to 0.99c.*
+
+![The twin paradox on a spacetime diagram: one twin flies to a star 3 light-years away at 0.6c and back, both send yearly light pulses, and the traveller comes home 8 years old while the twin at home is 10](docs/twin-paradox.gif)
+
+*`twin-paradox`: a trip to a star 3 light-years away at 0.6c. Each twin sends a light pulse every year of their own life; at the reunion the traveller has aged 8 years and the twin at home 10.*
+
 ### Simulations
 
 | # | Name | What it shows |
@@ -38,10 +46,17 @@ Physics simulations, written for fun in Rust with [macroquad](https://github.com
 ### Running
 
 ```
-cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code]
+cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code] [--record <dir>]
 ```
 
 Run without an argument to list the simulations. A simulation starts paused; press `SPACE` or click to pause and unpause.
+
+`--record <dir>` runs the simulation's `demo()`, saves one PNG per frame at 30 frames per second into `<dir>` for as long as the demo asks (10 seconds by default), then quits. The flight GIF above was made with:
+
+```
+cargo run --release -- relativistic-flight --record /tmp/frames
+ffmpeg -framerate 30 -i /tmp/frames/frame%04d.png -vf "scale=520:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=32:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" docs/relativistic-flight.gif
+```
 
 ### Adding a simulation
 

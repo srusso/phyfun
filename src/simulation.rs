@@ -49,4 +49,10 @@ pub trait Simulation {
     fn state(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Sets up a lively state for `--record`, which makes the animations in the README, and
+    /// returns how many seconds to record. By default the simulation runs as it starts, for 10 s.
+    fn demo(&mut self) -> f32 {
+        10.0
+    }
 }

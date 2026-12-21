@@ -20,6 +20,7 @@ fn main() {
     // over PHYFUN_CHAT_MODEL and PHYFUN_CHAT_PROVIDER.
     let mut model = None;
     let mut provider = None;
+    let mut record = None;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
         let (name, inline) = match arg.split_once('=') {
@@ -36,6 +37,10 @@ fn main() {
                 Some(backend) => provider = Some(backend),
                 None => usage("--provider needs api or claude-code"),
             },
+            "--record" => match value() {
+                Some(dir) => record = Some(dir),
+                None => usage("--record needs a directory for the frames"),
+            },
             other => usage(&format!("unknown argument '{other}'")),
         }
     }
@@ -49,12 +54,12 @@ fn main() {
         window_height: 860,
         ..Default::default()
     };
-    macroquad::Window::from_config(conf, run(number, entry, title, model, provider));
+    macroquad::Window::from_config(conf, run(number, entry, title, model, provider, record));
 }
 
 fn usage(error: &str) -> ! {
     eprintln!("error: {error}\n");
-    eprintln!("usage: cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code]\n");
+    eprintln!("usage: cargo run -- <simulation name or number> [--model <id>] [--provider api|claude-code] [--record <dir>]\n");
     eprintln!("simulations:\n{}", simulations::list());
     std::process::exit(1);
 }
@@ -117,11 +122,33 @@ fn fresh_state() -> RunState {
     RunState { paused: true, finished: false, lag: 0.0, wall_s: 0.0, running_s: 0.0 }
 }
 
-async fn run(number: usize, entry: &'static simulations::Entry, title: String, model: Option<String>, provider: Option<Backend>) {
+/// `--record`: frames per second of the saved animation, and how many seconds to save.
+const RECORD_FPS: f32 = 30.0;
+
+async fn run(
+    number: usize,
+    entry: &'static simulations::Entry,
+    title: String,
+    model: Option<String>,
+    provider: Option<Backend>,
+    record: Option<String>,
+) {
     let mut title = title;
     let mut create = entry.create;
     let mut sim = create();
     let mut state = fresh_state();
+    // Recording: the simulation's demo, running from the start, one PNG per frame. Every frame
+    // advances by exactly 1 / RECORD_FPS, however long saving it takes, so the animation
+    // plays at the right speed; the window shows it at that speed too.
+    let mut recorded = 0;
+    let mut record_seconds = 0.0;
+    let mut last_saved = std::time::Instant::now();
+    if let Some(dir) = &record {
+        std::fs::create_dir_all(dir).expect("can't create the --record directory");
+        record_seconds = sim.demo();
+        state.paused = false;
+    }
+    let frame_time = || if record.is_some() { 1.0 / RECORD_FPS } else { get_frame_time() };
 
     let info = system_info(number, entry, sim.as_ref());
     let mut chat = Chat::new(chat::config::Config::from_process(model, provider), info);
@@ -136,9 +163,9 @@ async fn run(number: usize, entry: &'static simulations::Entry, title: String, m
     let mut fps_window = 0.1; // s
 
     loop {
-        state.wall_s += get_frame_time() as f64;
+        state.wall_s += frame_time() as f64;
         if !state.paused {
-            state.running_s += get_frame_time() as f64;
+            state.running_s += frame_time() as f64;
         }
 
         // The chat reads the keyboard first. While its panel is open it keeps every key, so
@@ -196,7 +223,7 @@ async fn run(number: usize, entry: &'static simulations::Entry, title: String, m
 
         if !state.paused {
             // Clamp so a long stall (e.g. dragging the window) doesn't cause a burst of steps.
-            state.lag += get_frame_time().min(0.1) as f64 * sim.time_scale();
+            state.lag += frame_time().min(0.1) as f64 * sim.time_scale();
             let dt = sim.dt();
             while state.lag >= dt {
                 sim.step(dt);
@@ -224,7 +251,9 @@ async fn run(number: usize, entry: &'static simulations::Entry, title: String, m
         }
         // Bottom-left status, bottom-right FPS: both follow the window size.
         let bottom = screen_height() - 20.0;
-        if state.finished {
+        if record.is_some() {
+            // The animation shows only the simulation.
+        } else if state.finished {
             draw_text("FINISHED - press SPACE or click to restart", 20.0, bottom, 28.0, YELLOW);
         } else if state.paused {
             draw_text("PAUSED - press SPACE or click", 20.0, bottom, 28.0, YELLOW);
@@ -237,13 +266,25 @@ async fn run(number: usize, entry: &'static simulations::Entry, title: String, m
             fps_elapsed = 0.0;
             fps_window = 1.0; // then once per second
         }
-        let fps = format!("{fps} FPS");
-        let size = measure_text(&fps, None, 24, 1.0);
-        let fps_right = panel_left.unwrap_or_else(screen_width);
-        draw_text(&fps, fps_right - size.width - 20.0, bottom, 24.0, GRAY);
+        if record.is_none() {
+            let fps = format!("{fps} FPS");
+            let size = measure_text(&fps, None, 24, 1.0);
+            let fps_right = panel_left.unwrap_or_else(screen_width);
+            draw_text(&fps, fps_right - size.width - 20.0, bottom, 24.0, GRAY);
+        }
 
         if chat.open {
             chat::ui::draw(&mut chat, &mut chat_ui, get_time());
+        }
+        if let Some(dir) = &record {
+            get_screen_data().export_png(&format!("{dir}/frame{recorded:04}.png"));
+            recorded += 1;
+            let period = std::time::Duration::from_secs_f32(1.0 / RECORD_FPS);
+            std::thread::sleep(period.saturating_sub(last_saved.elapsed()));
+            last_saved = std::time::Instant::now();
+            if recorded as f32 >= RECORD_FPS * record_seconds {
+                return;
+            }
         }
         next_frame().await;
     }

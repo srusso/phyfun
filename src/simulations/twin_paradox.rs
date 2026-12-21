@@ -259,6 +259,8 @@ pub struct TwinParadox {
     traveller_pulses: Vec<Pulse>,
     lines: Vec<SimultaneityLine>,
     show_lines: bool,
+    /// Playback speed: 1 normally, faster in the demo.
+    playback: f64,
 }
 
 impl TwinParadox {
@@ -298,7 +300,7 @@ impl TwinParadox {
             lines.push(SimultaneityLine { event: pair[1].at(0.0) });
         }
 
-        Self { preset, beta, trip, t: 0.0, home_pulses, traveller_pulses, lines, show_lines }
+        Self { preset, beta, trip, t: 0.0, home_pulses, traveller_pulses, lines, show_lines, playback: 1.0 }
     }
 
     /// Grid spacing in years, so the diagram stays readable for short and long trips.
@@ -545,7 +547,14 @@ impl Simulation for TwinParadox {
     }
 
     fn time_scale(&self) -> f64 {
-        self.trip.t_end() / TRIP_SECONDS
+        self.playback * self.trip.t_end() / TRIP_SECONDS
+    }
+
+    /// The classic trip with lines of simultaneity, at double speed, plus 3 s at the reunion.
+    fn demo(&mut self) -> f32 {
+        *self = Self::scene(Preset::Classic, Preset::Classic.default_beta(), true);
+        self.playback = 2.0;
+        (TRIP_SECONDS / self.playback) as f32 + 3.0
     }
 
     fn handle_input(&mut self) {

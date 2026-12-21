@@ -74,3 +74,7 @@ cargo run -- double-pendulum --model claude-haiku-5-5
 - Cost with an API key: a question typically costs a few cents on Opus and much less on Haiku (the system prompt is cached after the first question). Through Claude Code it counts against your subscription's usage limits instead.
 - With the API, on Opus, Sonnet and Fable models, server-side refusal fallback is on: if Claude's safety classifiers decline a question, the API retries it on a fallback model and the panel says so.
 - Only Claude is supported for now; the provider code in `src/chat/provider/` is a small seam for adding other providers.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option. The copy of macroquad in `vendor/macroquad` keeps its own licenses (also MIT or Apache-2.0).

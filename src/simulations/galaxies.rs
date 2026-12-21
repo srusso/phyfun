@@ -354,6 +354,44 @@ impl Simulation for Galaxies {
             ),
         ]
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "A close encounter of two Milky-Way-like disk galaxies, after Toomre & Toomre (1972), the\n\
+             explanation of the Mice and the Antennae. Units: kpc, Myr, solar masses.\n\
+             Each galaxy is a rigid Hernquist sphere ({GALAXY_MASS:.0e} solar masses, scale {HALO_SCALE} kpc) fitted to\n\
+             the Milky Way's rotation curve. The two attract each other exactly; they fall together on a\n\
+             parabolic orbit (eccentricity {ECCENTRICITY}) and swing past once at {CLOSEST_APPROACH} kpc.\n\
+             Each has {DISK_STARS} massless test stars on circular orbits from {R_IN} to {R_OUT} kpc, feeling both\n\
+             galaxies (the restricted three-body problem, in 3D).\n\
+             Galaxy 1's stars are sky blue, galaxy 2's orange. Both disks use Toomre & Toomre's geometry\n\
+             for the Antennae: each tilted {:.0} deg to the orbital plane (argument {:.0} deg, mirrored\n\
+             between the two), and each turning partly the same way as the orbit, so both are pulled into\n\
+             a bridge and tails. In general a disk turning with the orbit (prograde) is torn open, while one\n\
+             turning against it survives. Tides alone do this; no gas or collisions.\n\
+             Integrator: leapfrog, {DT} Myr steps. Time 0 is closest approach; it starts at -{T_BEFORE} Myr\n\
+             and ends at +{T_END} Myr, because without dynamical friction the galaxies would not fall back\n\
+             and merge as real ones do.\n\
+             HUD: time, separation and relative speed, the share of each galaxy's stars pulled beyond\n\
+             {DISPLACED_RADIUS} kpc of its centre, and the orbit's energy error.\n\
+             Not modelled: dynamical friction, halo deformation, self-gravity of the disks (spiral arms),\n\
+             a bulge, gas and star formation.\n\
+             Keys: UP/DOWN double or halve the speed (Myr per second), V switches face-on/edge-on view.",
+            INCLINATION.to_degrees(),
+            ARGUMENT.to_degrees()
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let [a, b] = &self.galaxies;
+        vec![
+            format!("time from closest approach = {:+.1} Myr (ends at +{T_END})", self.t),
+            format!("separation = {:.2} kpc", self.separation()),
+            format!("relative velocity = {:.0} km/s", (b.v - a.v).length() * KM_S),
+            format!("view = {}", if self.view == View::FaceOn { "face-on" } else { "edge-on" }),
+            format!("stars per galaxy = {} / {}", self.star_counts[0], self.star_counts[1]),
+        ]
+    }
 }
 
 #[cfg(test)]

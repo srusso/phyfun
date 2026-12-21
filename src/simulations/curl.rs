@@ -375,6 +375,39 @@ impl Simulation for Curl {
             "WASD tilt axle  C align  P move probe  LEFT/RIGHT view".to_string(),
         ]
     }
+
+    fn describe(&self) -> String {
+        "A 3D vector calculus demo of the curl, not a physical system. Two velocity fields with the same\n\
+         curl, (0, 0, 2) everywhere:\n\
+         1 spin: F = (-y, x, 0), a rigid rotation about the z axis. Flow lines are circles that lie\n\
+         across the curl, so F . curl F = 0.\n\
+         2 corkscrew: F = (-y, x, 1), the same rotation plus a steady drift along z. Flow lines are\n\
+         helices that turn about the curl and move along it, so F . curl F is not zero (helicity).\n\
+         The point: the curl is a local rotation rate, and the same curl can come with very different\n\
+         flow lines.\n\
+         Tracers (light blue) follow the flow, integrated with RK4. Faint arrows show the field.\n\
+         A paddle wheel sits at a probe point and measures the curl the way the definition does: it turns\n\
+         at a rate equal to the circulation around its rim divided by the enclosed area, divided by 2,\n\
+         which equals (curl F . axle) / 2. It spins fastest with its axle along the curl (orange arrow) and\n\
+         not at all with the axle across it. The white arrow is F at the probe.\n\
+         The curl at the probe is computed numerically by central differences, not from the formula.\n\
+         Keys: 1-2 pick the field; hold W/S to tilt the axle, A/D to turn the tilt direction; C lines\n\
+         the axle up with the curl; P moves the probe between three points; hold LEFT/RIGHT to turn the\n\
+         view. It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let p = self.probe_point();
+        let (_, _, axle) = self.axle_basis();
+        vec![
+            format!("field = {}", self.scene.formula()),
+            format!("probe at ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z),
+            format!("axle direction = ({:.2}, {:.2}, {:.2}), {:.0} deg from +z", axle.x, axle.y, axle.z, self.tilt.to_degrees()),
+            format!("wheel turn rate = {:.3} rad/s", self.wheel_rate()),
+            format!("tracers = {}, t = {:.2}", self.tracers.len(), self.t),
+        ]
+    }
 }
 
 #[cfg(test)]

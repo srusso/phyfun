@@ -337,6 +337,37 @@ impl Simulation for Ising {
         lines.push("F/S: speed, R: random".to_string());
         lines
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "The 2D Ising model of a magnet: a {LATTICE_SIZE} x {LATTICE_SIZE} square lattice of spins s = +1 (yellow)\n\
+             or -1 (dark blue), with periodic boundaries. Energy E = -J sum s_i s_j (nearest neighbours)\n\
+             - h sum s_i, with J = 1 (ferromagnetic) and an external field h.\n\
+             Dynamics: Metropolis Monte Carlo. One sweep tries one flip per spin on average, accepting it with\n\
+             probability min(1, exp(-dE / kT)). Time is counted in sweeps, not seconds: this is thermal\n\
+             equilibrium sampling, not real dynamics.\n\
+             Readouts: kT/J, T/Tc, h/J, the magnetisation per spin m and the energy per spin e/J. At h = 0 the\n\
+             numbers in brackets are Onsager's exact results for an infinite lattice: Tc = 2/ln(1 + sqrt 2)\n\
+             = 2.269, m = (1 - sinh(2J/kT)^-4)^(1/8) below Tc and 0 above it.\n\
+             The plot shows recent (T, |m|) points over the exact curve.\n\
+             What to see: below Tc domains merge and the lattice orders (spontaneous magnetisation); above Tc\n\
+             it stays disordered; near Tc there are domains of every size (critical fluctuations, slow\n\
+             critical slowing-down). A finite lattice rounds the transition, and a quench from random can\n\
+             get stuck in stripes or big domains for a long time.\n\
+             Starts at kT/J = {T_START} from a random lattice. T ranges {T_MIN}-{T_MAX}, |h| up to {H_MAX}.\n\
+             Keys: hold UP/DOWN to change T, C sets T = Tc, hold LEFT/RIGHT to change h, Z sets h = 0,\n\
+             F/S double or halve the sweeps per second, R randomises the spins. It never ends."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let up = (self.spin_count() + self.spin_sum as f64) / 2.0;
+        vec![
+            format!("lattice = {0} x {0}, spins up = {up:.0} of {1:.0}", self.size, self.spin_count()),
+            format!("sweeps done = {}, sweeps per second = {}", self.sweeps, self.speed),
+            format!("exact Tc = {T_CRITICAL:.4}"),
+        ]
+    }
 }
 
 #[cfg(test)]

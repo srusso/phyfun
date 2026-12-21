@@ -140,9 +140,9 @@ mod registry_tests {
     }
 
     #[test]
-    fn example_simulations_describe_themselves() {
-        for name in ["slope", "double-pendulum", "simultaneity"] {
-            let (_, entry) = find(name).unwrap();
+    fn every_simulation_describes_itself() {
+        for entry in SIMULATIONS {
+            let name = entry.name;
             let sim = (entry.create)();
             assert!(sim.describe().lines().count() >= 10, "{name} description is short");
             assert!(sim.describe().is_ascii(), "{name} description must be ASCII");

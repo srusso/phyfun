@@ -559,6 +559,50 @@ impl Simulation for Planets {
             "distances: sqrt(AU) from the Sun; Moon-Earth x100".to_string(),
         ]
     }
+
+    fn describe(&self) -> String {
+        "The solar system from J2000 (2000-01-01 12:00), started from JPL's DE441 ephemeris.\n\
+         Bodies: the Sun (yellow), Mercury (light gray), Venus (beige), Earth (green), Mars (red),\n\
+         Jupiter (orange), Saturn (gold), Uranus (sky blue), Neptune (violet), Pluto (pink) and the\n\
+         Moon (white). Mars, the giant planets and Pluto stand for their whole systems (planet plus moons).\n\
+         Units: AU, Julian years, solar masses. Motion is fully 3D.\n\
+         Forces: Newtonian gravity between every pair, the first post-Newtonian (Einstein-Infeld-Hoffmann)\n\
+         correction that makes Mercury's perihelion precess by 43 arcsec per century, the pull of Earth's\n\
+         equatorial bulge on the Moon and of the Moon's shape on Earth (with the Moon's rotation\n\
+         integrated, so it keeps facing Earth), and the tides the Moon raises on Earth, which slowly push\n\
+         the Moon outward (about 3.8 cm/yr). Not modelled: asteroids, the Kuiper belt, friction inside the Moon.\n\
+         Integrator: sixth-order symplectic composition of velocity Verlet with compensated summation,\n\
+         step 0.0005 yr; planets stay accurate to about 1e-8 AU over a century.\n\
+         Drawing: seen from above the ecliptic, everything relative to the Sun. Distances from the Sun are\n\
+         drawn as sqrt(AU) so the inner and outer planets fit on one screen, and the Moon-Earth distance is\n\
+         exaggerated 100 times. Trails show recent paths.\n\
+         HUD: the year, the speed, the relative energy drift (a check on the integrator) and the total\n\
+         momentum (should stay near zero, since the start is relative to the barycenter).\n\
+         Keys: UP/DOWN double or halve the speed (1/32 to 16 years per second). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        const NAMES: [&str; 11] =
+            ["Sun", "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon"];
+        let sun = self.bodies[0].pos;
+        let mut lines: Vec<String> = (1..=PLUTO)
+            .map(|i| {
+                let body = &self.bodies[i];
+                format!(
+                    "{}: {:.3} AU from the Sun, speed {:.2} km/s",
+                    NAMES[i],
+                    (body.pos - sun).length(),
+                    (body.v - self.bodies[0].v).length() * AU_KM / YEAR_S
+                )
+            })
+            .collect();
+        let moon = &self.bodies[MOON];
+        let earth = &self.bodies[EARTH];
+        lines.push(format!("Moon: {:.0} km from Earth", (moon.pos - earth.pos).length() * AU_KM));
+        lines.push(format!("simulated time = {:.3} years since J2000", self.t));
+        lines
+    }
 }
 
 #[cfg(test)]

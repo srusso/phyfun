@@ -12,7 +12,7 @@ Physics simulations and experiments, written for fun.
 
 ## Adding a simulation
 - Every time you add a new simulation, add a row for it (number, name and a one-line description) to the **Simulations** table in `README.md`. Keep the table in the same order as `SIMULATIONS` in `src/simulations/mod.rs`.
-- Give it a `describe()` (and `state()` if useful) for the agent chat.
+- Give it a `describe()` and a `state()` for the agent chat (plain ASCII; a test checks every simulation has them).
 
 ## Code style
 - Keep code easy to read and use.

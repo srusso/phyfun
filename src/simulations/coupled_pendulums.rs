@@ -350,6 +350,35 @@ impl Simulation for CoupledPendulums {
             format!("energy {energy:.3} J   drift {drift:+.0e}"),
         ]
     }
+
+    fn describe(&self) -> String {
+        "Three identical pendulums in a row (1 kg bobs on 1 m massless rods, 1 m apart, g = 9.81 m/s^2), with\n\
+         springs joining bob 1 to bob 2 and bob 2 to bob 3 (both of spring constant k). SI units.\n\
+         For small swings the motion is a sum of three normal modes:\n\
+         slow mode, shape (1, 1, 1): all swing together, the springs never stretch, omega^2 = g/L;\n\
+         middle mode, (1, 0, -1): the outer two in opposition, the middle one still, omega^2 = g/L + k/m;\n\
+         fast mode, (1, -2, 1): the middle one against the outer two, omega^2 = g/L + 3k/m.\n\
+         Starting with one bob pulled excites several modes, so the energy wanders from pendulum to\n\
+         pendulum (beats), more slowly the weaker the springs. The HUD shows each mode's frequency and\n\
+         share of the energy; the plot shows recent angles. Spring colours show stretch.\n\
+         The motion itself is computed without the small-angle approximation (full sin(phi) and the real\n\
+         spring geometry), so at large angles the mode shares drift a little.\n\
+         Integrator: velocity Verlet, step 1/960 s; the energy drift is a check.\n\
+         Starts: 1 all to the right, 2 an outer one pulled, 3 the middle one pulled, 4-6 a single mode.\n\
+         Not modelled: the mass of the rods and springs, friction.\n\
+         Keys: 1-6 pick the start; UP/DOWN change k (0-10 N/m); LEFT/RIGHT change the starting angle\n\
+         (5-30 deg); both restart; R restarts. It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let [w1, w2, w3] = self.omega.map(f64::to_degrees);
+        vec![
+            format!("angular velocities = {w1:+.1} | {w2:+.1} | {w3:+.1} deg/s"),
+            format!("spring constant = {} N/m, starting angle = {} deg", self.k, self.amplitude),
+            format!("start = {}", self.start.name()),
+        ]
+    }
 }
 
 #[cfg(test)]

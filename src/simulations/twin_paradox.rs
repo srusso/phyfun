@@ -590,6 +590,42 @@ impl Simulation for TwinParadox {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "The twin paradox on a Minkowski spacetime diagram. Special relativity, c = 1, time in years,\n\
+         distance in light-years. Time goes up, distance to the right; light moves at 45 degrees.\n\
+         The home twin (sky blue) stays at x = 0. The traveller (orange) flies to a star and back, and at\n\
+         the reunion is younger: the traveller's proper time is the length of a bent worldline, which\n\
+         is shorter than the straight one at home. The trip is computed exactly (closed-form segments\n\
+         of constant proper acceleration), with no numerical integration.\n\
+         The asymmetry: only the traveller changes inertial frame (turns around), so the two are not\n\
+         equivalent. Both twins send a light pulse every year of their own life; each counts the\n\
+         pulses received, and at the reunion both agree on the ages. On the outbound leg each sees the\n\
+         other's pulses arrive slowly (Doppler factor sqrt((1-beta)/(1+beta))); after turnaround the\n\
+         traveller receives them quickly, while home sees the fast pulses only late.\n\
+         Lines of simultaneity (S key) show the traveller's 'now' at home: at turnaround it swings and\n\
+         home's time on it jumps forward. This is a change of coordinates, not anything happening at home.\n\
+         Trip 1: instant turnaround, 3 ly at 0.6c by default (home ages 10 years, traveller 8).\n\
+         Trip 2: a 4 ly trip at 1 g acceleration (speed up, coast, slow down, back), default cruise 0.8c.\n\
+         Trip 3: a 25 ly trip at 1 g, default cruise 0.95c.\n\
+         The left panel shows both ages and pulse counts. It finishes at the reunion.\n\
+         Keys: 1-3 choose the trip; UP/DOWN change the cruise speed by 0.05c (restarts; the 1 g trips\n\
+         are limited by the distance needed to reach it); S toggles lines of simultaneity."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let now = self.traveller();
+        let received = |pulses: &[Pulse]| pulses.iter().filter(|pulse| pulse.t_recv <= self.t).count();
+        vec![
+            format!("home twin's time = {:.2} years (trip ends at {:.2})", self.t, self.trip.t_end()),
+            format!("traveller's own time = {:.2} years (at the end {:.2})", now.tau, self.trip.tau_end()),
+            format!("traveller position = {:.3} ly, velocity = {:+.3}c, gamma = {:.3}", now.x, now.beta(), now.gamma()),
+            format!("proper acceleration now = {:.3} ly/yr^2 (1 g = {G})", self.segment_at(self.t).accel),
+            format!("pulses received: by home {} of {}, by the traveller {} of {}", received(&self.traveller_pulses), self.traveller_pulses.len(), received(&self.home_pulses), self.home_pulses.len()),
+            format!("lines of simultaneity shown = {}", self.show_lines),
+        ]
+    }
 }
 
 #[cfg(test)]

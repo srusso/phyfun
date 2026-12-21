@@ -448,6 +448,54 @@ impl Simulation for BlackHole {
         }
         lines
     }
+
+    fn describe(&self) -> String {
+        "Test particles and light on exact geodesics of a non-rotating (Schwarzschild) black hole, in the\n\
+         orbital plane. Units: G = c = M = 1, so lengths are in GM/c^2 and times in GM/c^3 ('M').\n\
+         The horizon is at r = 2 M (black disc), the photon sphere at 3 M, the ISCO at 6 M.\n\
+         For scale the HUD converts M to real time at Sgr A*, the Milky Way's black hole (4.3 million\n\
+         solar masses, so 1 M is about 21 s).\n\
+         t is the far-away observer's time; each body's 'own clock' is its proper time tau.\n\
+         Integration: RK4 on the geodesic equations, step 0.05 M; energy E and angular momentum L per unit\n\
+         mass are conserved exactly in theory, and the HUD shows their numerical drift.\n\
+         Scene 1, orbit: a bound orbit with semi-latus rectum p = 20 M and eccentricity 0.5 (orange) next to\n\
+         a Newtonian orbit from the same start (gray). The relativistic orbit precesses: the angle between\n\
+         successive apoapses exceeds 360 degrees, compared live against the exact value.\n\
+         Scene 2, ISCO: circular orbits at 10 M (blue) and 6 M (green), and a particle at 6 M with 1% too\n\
+         little angular momentum (red), which spirals in. Clock rates dtau/dt are shown; the falling\n\
+         body's rate goes to zero and it appears to freeze at the horizon in far-away time.\n\
+         Scene 3, light: parallel rays 0.4 M apart come from the left. Rays with impact parameter below\n\
+         3 sqrt(3) M = 5.196 M (drawn red) are captured: that is the shadow. Others are bent and escape.\n\
+         Not modelled: spin, what a camera would see (light travel time, redshift, a disc), the interior.\n\
+         Keys: 1, 2, 3 choose the scene; UP/DOWN double or halve the speed (M per second)."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let scene = match self.scene {
+            Scene::Orbit => "1 orbit",
+            Scene::Isco => "2 ISCO",
+            Scene::Light => "3 light",
+        };
+        let mut lines = vec![format!("scene = {scene}"), format!("far-away time t = {:.1} M", self.t)];
+        if self.scene != Scene::Light {
+            for (i, body) in self.bodies.iter().enumerate() {
+                let fate = match body.fate {
+                    Fate::Moving => "moving",
+                    Fate::Captured => "captured",
+                    Fate::Escaped => "escaped",
+                };
+                lines.push(format!(
+                    "body {i}: r = {:.3} M, phi turned {:.1} deg, E = {:.5}, L = {:.4}, {fate}",
+                    body.state.pos.length(),
+                    body.turns.to_degrees(),
+                    body.energy,
+                    body.angular_momentum
+                ));
+            }
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

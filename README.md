@@ -48,7 +48,7 @@ Run without an argument to list the simulations. A simulation starts paused; pre
 1. Create `src/simulations/<name>.rs` with a struct implementing `Simulation` (see `src/simulation.rs`). Draw in world coordinates (`world_bounds`) and put text in `hud`; `dt`, `time_scale` and `handle_input` are optional.
 2. Register it at the end of `SIMULATIONS` in `src/simulations/mod.rs`. Its number is its position in that list.
 3. Add it to the table under **Simulations** above.
-4. Optional, for the agent chat: override `describe()` (what the simulation shows, the model, the keys) and `state()` (live values the HUD doesn't show). See `slope.rs` for a short example. The chat works without them, since it also gets the README row, the HUD and the source.
+4. For the agent chat, override `describe()` (what the simulation shows, the model, the keys) and `state()` (live values the HUD doesn't show). See `slope.rs` for a short example. A test checks that every simulation has both, in plain ASCII.
 
 ### Agent chat
 

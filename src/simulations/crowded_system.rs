@@ -479,6 +479,47 @@ impl Simulation for CrowdedSystem {
             format!("trails (T)   new system (N, seed {})", self.seed),
         ]
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "A Sun-like star with {PLANETS} planets packed around it, all attracting each other (Newtonian N-body,\n\
+             3D, drawn from above). Units: AU, years, solar masses (G = 4 pi^2).\n\
+             Planets start on nearly circular, nearly coplanar orbits (eccentricities ~{E_SPREAD}, inclinations\n\
+             ~{I_SPREAD} rad) from {A_MIN} to {A_MAX} AU, with masses from 0.1 Earth to 3 Jupiter masses, drawn from a\n\
+             random seed. That is far too crowded to be stable: mutual pulls pump up eccentricities, orbits\n\
+             cross, and the system rearranges itself through collisions, ejections and planets falling\n\
+             into the star, the way young planetary systems are thought to settle into a few survivors.\n\
+             Integrator: fourth-order Hermite (Makino & Aarseth 1992), the standard for collisional N-body,\n\
+             with a shared step that shrinks during close encounters (accuracy parameter eta = {ETA}).\n\
+             Bodies whose real radii touch merge (perfectly inelastic: mass and momentum conserved), using a\n\
+             mass-radius relation; the star swallows planets that hit it; planets beyond {EJECT_DISTANCE} AU count\n\
+             as ejected. Kinds by mass: rocky below 2 Earth masses, Neptune-like below ~132 Earth masses,\n\
+             giants above. The energy error accounts for the energy removed by mergers and ejections.\n\
+             Not modelled: tides, gas, relativity, fragmentation in collisions.\n\
+             Keys: UP/DOWN double or halve the speed (years per second), T toggles trails, N starts a new\n\
+             system with the next seed. It never ends."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let star = &self.bodies[0];
+        let mut planets: Vec<&Body> = self.bodies[1..].iter().collect();
+        planets.sort_by(|a, b| b.m.total_cmp(&a.m));
+        let mut lines = vec![
+            format!("time = {:.2} yr, seed = {}", self.t, self.seed),
+            format!("planets left = {}", planets.len()),
+            format!("star mass = {:.4} Msun", star.m),
+        ];
+        for (i, planet) in planets.iter().take(5).enumerate() {
+            lines.push(format!(
+                "heaviest #{}: {:.1} Earth masses at {:.2} AU from the star",
+                i + 1,
+                planet.m / EARTH_MASS,
+                (planet.pos - star.pos).length()
+            ));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

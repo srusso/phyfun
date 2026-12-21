@@ -586,6 +586,46 @@ impl Simulation for Top {
         }
         lines
     }
+
+    fn describe(&self) -> String {
+        "Rigid-body rotation about a fixed point, in 3D (SI units). Euler's equations for the angular\n\
+         momentum L in the body frame plus a quaternion for the orientation; the top adds gravity's torque.\n\
+         Integrator: a symplectic splitting (half kick from the torque, exact free rotation, half kick),\n\
+         made fourth order with Yoshida's composition, step 1 ms. Energy and L drifts are shown as checks.\n\
+         Presets 1-3, a paperback (21 x 14.8 x 2 cm, 200 sheets) spinning in free fall, centre of mass\n\
+         fixed, at one turn per second about one axis plus a 1% disturbance on the others:\n\
+         1 the intermediate axis: unstable, it flips over and back periodically (the tennis racket or\n\
+         Dzhanibekov effect); the flip interval is compared with the exact elliptic-function period.\n\
+         2 the long axis (smallest moment) and 3 the thickness axis (largest moment): both stable.\n\
+         Presets 4-7, an aluminium top (a disc on a thin spindle) on a frictionless fixed pivot, spin 60 rad/s:\n\
+         4 released at 30 degrees with no precession: it nutates, its axis tracing cusps, and dips to a\n\
+         maximum tilt that is predicted exactly from the conserved quantities.\n\
+         5 started with exactly the steady precession rate: the tilt stays at 30 degrees (no nutation).\n\
+         6 nearly upright and spinning 20% above the sleeping threshold (I3 w)^2 > 4 I1 m g l: it stays up.\n\
+         7 the same at 10% below the threshold: upright is unstable, so it swings far from vertical (and back, with no friction).\n\
+         For the top, Lz (along the vertical) and L3 (along the axis) are conserved; precession is compared\n\
+         with the fast-top estimate m g l / L3. The trail shows where the pointer axis has been.\n\
+         Not modelled: friction (a real top slows down), a sliding tip, a flexing book, Earth's rotation.\n\
+         Keys: 1-7 choose the preset, UP/DOWN change the speed (x1/16 to x2), hold LEFT/RIGHT to turn the view."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let w = self.angular_velocity();
+        let mut lines = vec![
+            format!("preset = {}", self.name),
+            format!("angular velocity (body frame) = ({:.3}, {:.3}, {:.3}) rad/s, |w| = {:.3}", w.x, w.y, w.z, w.length()),
+            format!("angular momentum (body frame) = ({:.3e}, {:.3e}, {:.3e}) kg m^2/s", self.momentum.x, self.momentum.y, self.momentum.z),
+            format!("principal moments = ({:.3e}, {:.3e}, {:.3e}) kg m^2", self.inertia.x, self.inertia.y, self.inertia.z),
+            format!("tilt of the symmetry/spin axis from vertical = {:.2} deg", self.tilt().to_degrees()),
+        ];
+        if self.weight_moment == 0.0 {
+            lines.push(format!("flips so far = {}", self.flips));
+        } else {
+            lines.push(format!("m g l = {:.4} N m", self.weight_moment));
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

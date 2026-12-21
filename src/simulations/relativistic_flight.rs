@@ -598,6 +598,44 @@ impl Simulation for RelativisticFlight {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "What a ship's crew would actually see when flying near the speed of light. Special relativity,\n\
+         c = 1, lengths in light-seconds, times in seconds. Simulated time runs 4x real time.\n\
+         The scene is at rest in frame S; the ship flies along +z at speed beta. Speed is set via the\n\
+         rapidity phi (beta = tanh phi, gamma = cosh phi), up to beta = 0.99999 (gamma about 220).\n\
+         Each point is drawn where its light arrives from, as seen in the ship's frame, with three effects:\n\
+         - aberration: directions transform as cos(theta') = (cos theta + beta) / (1 + beta cos theta),\n\
+           so the sky crowds toward the direction of motion; half the sky fits within acos(beta) of it;\n\
+         - Doppler shift: light is scaled in frequency by D = 1 / (gamma (1 - beta cos theta)), blue\n\
+           ahead and red behind; star and wireframe colours come from shifted black-body temperatures;\n\
+         - beaming: brightness scales with a power of D, so the front gets blinding and the back dark.\n\
+         Objects are at rest in S, so the light reaching the eye now travelled along the straight line\n\
+         from where they are in S (light travel time is built in); aberrating each such direction gives\n\
+         the view. That bends straight edges and makes cubes look rotated rather than squashed\n\
+         (Terrell-Penrose rotation): length contraction is real but hidden by these visual effects.\n\
+         Scene 1, starfield: 4000 infinitely distant stars plus 1500 nearby ones the ship flies through.\n\
+         Scene 2, cube lattice: a corridor of wireframe cubes the ship flies along.\n\
+         Scene 3, a cube and a sphere passing close by, on a loop from -20 to +20 light-seconds.\n\
+         The HUD text explains what is visible at the current speed.\n\
+         Keys: 1-3 choose the scene; hold UP/DOWN to change the speed (works while paused); 0 stops;\n\
+         hold LEFT/RIGHT to turn the view; B looks back; R toggles relativistic / classical drawing\n\
+         (classical ignores all of the above, for comparison). It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let beta = self.beta();
+        vec![
+            format!("scene = {}", self.scene.name()),
+            format!("beta = {beta:.6}, gamma = {:.3}, rapidity = {:.3}", self.rapidity.cosh(), self.rapidity),
+            format!("half the sky within {:.1} deg of straight ahead", beta.acos().to_degrees()),
+            format!("drawing = {}", if self.relativistic { "relativistic" } else { "classical" }),
+            format!("looking = {}, view turned {:.0} deg", if self.looking_back { "back" } else { "forward" }, self.yaw.to_degrees()),
+            format!("time in the scene frame = {:.1} s, on the ship's clock = {:.1} s", self.t, self.tau),
+            format!("ship position along z = {:.1} light-seconds", self.ship_z),
+        ]
+    }
 }
 
 #[cfg(test)]

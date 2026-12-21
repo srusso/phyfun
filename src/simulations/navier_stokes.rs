@@ -1008,6 +1008,52 @@ impl Simulation for NavierStokes {
         lines.push(format!("kinetic energy {:.4}   max |div u| {:.0e}", flow.kinetic_energy(), flow.max_divergence()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "Viscous flow of an incompressible liquid in 2D, from the Navier-Stokes equations\n\
+         du/dt + (u . grad) u = -grad p + nu laplacian u (+ buoyancy), div u = 0, in dimensionless units.\n\
+         Scene 1, lid-driven cavity: a square box whose lid slides to the right, at Re 1000 (128 x 128\n\
+         cells) or Re 100 (64 x 64, R key). It settles into one big eddy with small counter-rotating ones\n\
+         in the corners. The velocity profiles through the centre are drawn against Ghia, Ghia and Shin's\n\
+         (1982) benchmark (dots), and the main eddy's strength and centre are compared with theirs.\n\
+         Scene 2, shear layer: two layers sliding past each other (u = tanh(y), Re 1000) with a tiny\n\
+         ripple. The Kelvin-Helmholtz instability grows the ripple exponentially, rolls the interface\n\
+         into vortices, and then the vortices pair up. The measured growth rate is compared with\n\
+         inviscid linear theory while the wave is small; after that it is 'nonlinear'. Dots are tracers.\n\
+         Scene 3, Rayleigh-Benard convection: water (Pr 7) heated from below and cooled from above at\n\
+         Rayleigh number 1e5, in a box 4 times wider than high. Warm plumes rise and cold ones sink.\n\
+         The Nusselt number is the heat carried relative to conduction alone (1 means no convection;\n\
+         convection starts at Ra 1708). Buoyancy uses the Boussinesq approximation.\n\
+         Method: finite differences on a staggered (MAC) grid, energy-conserving central advection,\n\
+         explicit viscosity, third-order Runge-Kutta, and a direct pressure solve that keeps the flow\n\
+         exactly divergence-free (max |div u| on the HUD is a check).\n\
+         Colour: vorticity (orange anticlockwise, blue clockwise), or temperature in scene 3.\n\
+         Not modelled: 3D turbulence, finer resolution, sound (the liquid is exactly incompressible).\n\
+         Keys: 1-3 choose the scene, R toggles Re 1000/100 in the cavity, UP/DOWN double or halve the\n\
+         speed (x0.25 to x8); 'capped' means steps were dropped to keep the frame rate. It never ends."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let flow = &self.flow;
+        let scene = match self.kind {
+            Kind::Cavity => "1 lid-driven cavity",
+            Kind::ShearLayer => "2 shear layer (Kelvin-Helmholtz)",
+            Kind::Convection => "3 Rayleigh-Benard convection",
+        };
+        let mut lines = vec![
+            format!("scene = {scene}"),
+            format!("grid = {} x {} cells", flow.nx, flow.ny),
+            format!("time = {:.2} (dimensionless)", flow.t),
+            format!("kinetic energy = {:.5}", flow.kinetic_energy()),
+        ];
+        match self.kind {
+            Kind::Cavity => lines.push(format!("Reynolds number = {}", self.reynolds)),
+            Kind::ShearLayer => lines.push(format!("ripple amplitude = {:.2e}", mode_amplitude(flow, 2))),
+            Kind::Convection => lines.push(format!("Nusselt number = {:.3}", flow.nusselt())),
+        }
+        lines
+    }
 }
 
 #[cfg(test)]

@@ -598,6 +598,52 @@ impl Simulation for Infall {
         lines.extend(wrap(&self.caption()));
         lines
     }
+
+    fn describe(&self) -> String {
+        "A probe dropped from rest at r = 10 M falls straight into a non-rotating (Schwarzschild) black\n\
+         hole, seen two ways side by side. Units: G = c = M = 1 (lengths GM/c^2, times GM/c^3); the\n\
+         horizon is at r = 2 M. The physics is the same for every mass; the scene only sets what M is in\n\
+         km and seconds (scene 1: a 10 solar mass black hole, M = 14.8 km = 49 us; scene 2: Sgr A*,\n\
+         4.3 million suns, M = 6.3 million km = 21 s).\n\
+         Everything is exact and closed-form, no numerical integration. The fall is a cycloid,\n\
+         r = r0/2 (1 + cos eta), tau = a (eta + sin eta), a = sqrt(r0^3 / 8): the probe crosses the\n\
+         horizon and reaches the singularity r = 0 after a finite proper time (pi a, about 35 M from 10 M).\n\
+         Left panel, the probe's own clock: nothing special happens at the horizon; it crosses smoothly.\n\
+         Right panel, a far-away observer: the observer's clock T is when the probe's light arrives.\n\
+         The probe sends a pulse every 1 M of its own time; the pulses arrive ever more spread out, and\n\
+         the light is redshifted by 1 + z = dT/dtau, which grows as exp(T / 4M) near the horizon: the\n\
+         image freezes, reddens and fades, and the pulses sent after crossing never arrive.\n\
+         So both are right: the probe falls in, in finite time on its clock, while outside it is never\n\
+         seen to cross. The graph shows ln(1 + z) against the observer's time.\n\
+         T switches which clock drives the animation (probe's or observer's); driven by the observer's\n\
+         clock, the probe slows to a standstill just above the horizon.\n\
+         Not modelled: spin, tidal stretching (survivable at the horizon of Sgr A*, fatal for the stellar\n\
+         one), light bending in the picture. The animation restarts by itself 3 s after the end.\n\
+         Keys: 1-2 choose the black hole, T toggles the driving clock, R restarts, UP/DOWN change the\n\
+         playback speed (M per second, 0.25 to 32)."
+            .to_string()
+    }
+
+    fn state(&self) -> Vec<String> {
+        let fall = &self.fall;
+        let mut lines = vec![
+            format!("scene = {}", self.scene().name),
+            format!("driving clock = {}", if self.observer_driven { "observer's" } else { "probe's" }),
+            format!("probe: r = {:.6} M, proper time tau = {:.4} M", fall.r(self.x), self.tau),
+            format!(
+                "probe crosses the horizon at tau = {:.3} M and reaches r = 0 at tau = {:.3} M",
+                fall.horizon_proper_time(),
+                fall.singularity_proper_time()
+            ),
+            format!("probe is {}", if self.outside() { "outside the horizon" } else { "inside the horizon" }),
+            format!("pulses sent = {}, received by the observer = {}", self.pulses_sent(), self.pulses_received()),
+        ];
+        match self.observer_clock() {
+            Some(t) => lines.push(format!("observer's clock T = {t:.3} M, redshift 1 + z = {}", z_text(fall.redshift(self.x)))),
+            None => lines.push("observer's clock: the light from this event never reaches the observer".to_string()),
+        }
+        lines
+    }
 }
 
 /// 1 + z, readable whether it is 1.2 or 1e30.

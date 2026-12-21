@@ -392,6 +392,42 @@ impl Simulation for Argon {
             last,
         ]
     }
+
+    fn describe(&self) -> String {
+        format!(
+            "Molecular dynamics of a 2D monolayer of argon atoms in a periodic box. Atoms interact through the\n\
+             Lennard-Jones potential u(r) = 4 eps [(sigma/r)^12 - (sigma/r)^6], with eps/k_B = {EPSILON_KELVIN} K and\n\
+             sigma = {SIGMA_ANGSTROM} Angstrom, cut off and shifted at {CUTOFF} sigma; mass {MASS_U} u. Reduced units: lengths\n\
+             in sigma, energies in eps, time in tau = {TAU_PS} ps.\n\
+             Heat bath: Langevin dynamics (friction {FRICTION}/tau plus random kicks) integrated with the BAOAB\n\
+             splitting; with the thermostat off (T key) it is plain velocity Verlet, Newton's equations at\n\
+             constant energy, and the HUD shows the energy drift instead. Step {DT} tau. Cell lists find neighbours.\n\
+             It starts as a cold crystal island (triangular lattice, {START_KELVIN} K) in vapour space.\n\
+             Phase behaviour in 2D (about half the bulk temperatures): the crystal melts near 47 K into a liquid\n\
+             strip beside vapour; above about 60 K (the 2D critical point) liquid and vapour become one fluid.\n\
+             Cooling brings back droplets and then a polycrystal with grain boundaries.\n\
+             Colours show each atom's number of neighbours within 1.5 sigma (6 means crystal).\n\
+             HUD: T is the kinetic temperature averaged over {TEMPERATURE_AVERAGE_TIME} tau, P the 2D pressure (from the virial,\n\
+             averaged over {PRESSURE_AVERAGE_TIME} tau) in mN/m compared with an ideal gas, T* = k_B T / eps.\n\
+             Not modelled: the third dimension, a substrate, three-body forces, the tail beyond the cutoff,\n\
+             quantum effects, and finite size.\n\
+             Keys: UP/DOWN change the bath temperature by {KELVIN_STEP} K ({MIN_KELVIN}-{MAX_KELVIN} K), T toggles the\n\
+             thermostat, LEFT/RIGHT halve or double the speed, R restarts. It never ends."
+        )
+    }
+
+    fn state(&self) -> Vec<String> {
+        let n = self.pos.len();
+        let crystalline = self.coordination.iter().filter(|&&c| c >= 6).count();
+        vec![
+            format!("atoms = {n}, box = {:.1} x {:.1} sigma", self.box_size.x, self.box_size.y),
+            format!("instant kinetic temperature = {:.1} K", self.temperature() * EPSILON_KELVIN),
+            format!("bath temperature = {:.0} K, thermostat {}", self.bath_temperature * EPSILON_KELVIN, if self.thermostat_on { "on" } else { "off" }),
+            format!("potential energy = {:.3} eps per atom", self.potential_energy / n as f64),
+            format!("atoms with 6 or more neighbours within 1.5 sigma = {crystalline} ({:.0}%)", 100.0 * crystalline as f64 / n as f64),
+            format!("time = {:.1} tau = {:.1} ps", self.t, self.t * TAU_PS),
+        ]
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ const G: f64 = 1.0323;
 
 /// Real seconds the whole trip takes at the default speed.
 const TRIP_SECONDS: f64 = 30.0;
+/// Real seconds the trip stops at the turnaround and when home sees it, so the caption can be read.
+const DWELL: f64 = 3.0;
 
 /// One piece of the traveller's worldline with constant proper acceleration `accel`
 /// (the rate of change of rapidity per unit of proper time; 0 means coasting).
@@ -121,6 +123,23 @@ impl Trip {
     /// Total proper time (the traveller's age at the reunion).
     fn tau_end(&self) -> f64 {
         self.end().tau
+    }
+
+    /// The turnaround at the star. Every trip is symmetric in time, so it is halfway in both
+    /// coordinate and proper time.
+    fn turnaround(&self) -> Event {
+        self.at_tau(self.tau_end() / 2.0)
+    }
+
+    /// The traveller just before and just after turning around: where the rapidity goes from +cruise
+    /// to -cruise, in one jump (instant trip) or during a burn (1 g trips).
+    fn turning(&self) -> (Event, Event) {
+        let s = &self.segments;
+        if let Some(burn) = s.iter().find(|segment| segment.phi0 > 0.0 && segment.end().phi < 0.0) {
+            return (burn.at(0.0), burn.end());
+        }
+        let jump = s.windows(2).find(|pair| pair[0].end().phi > 0.0 && pair[1].phi0 < 0.0).expect("a trip turns around");
+        (jump[0].end(), jump[1].at(0.0))
     }
 
     /// The traveller at proper time `tau`.
@@ -261,6 +280,8 @@ pub struct TwinParadox {
     show_lines: bool,
     /// Playback speed: 1 normally, faster in the demo.
     playback: f64,
+    /// Real seconds left of a stop at an event.
+    dwell: f64,
 }
 
 impl TwinParadox {
@@ -300,7 +321,7 @@ impl TwinParadox {
             lines.push(SimultaneityLine { event: pair[1].at(0.0) });
         }
 
-        Self { preset, beta, trip, t: 0.0, home_pulses, traveller_pulses, lines, show_lines, playback: 1.0 }
+        Self { preset, beta, trip, t: 0.0, home_pulses, traveller_pulses, lines, show_lines, playback: 1.0, dwell: 0.0 }
     }
 
     /// Grid spacing in years, so the diagram stays readable for short and long trips.
@@ -330,52 +351,84 @@ impl TwinParadox {
         self.trip.segments.iter().rev().find(|segment| segment.t0 <= t).unwrap_or(&self.trip.segments[0])
     }
 
+    /// Home time when the light from the turnaround reaches home: until then home only has the
+    /// traveller's pulses from the way out.
+    fn home_sees_turnaround(&self) -> f64 {
+        let turn = self.trip.turnaround();
+        turn.t + turn.x
+    }
+
+    /// Home times the trip stops at for DWELL seconds.
+    fn stops(&self) -> [f64; 2] {
+        [self.trip.turnaround().t, self.home_sees_turnaround()]
+    }
+
     /// What is happening on the trip right now, and why it matters.
     fn caption(&self) -> String {
         let now = self.traveller();
         let d = self.preset.distance();
         let accelerated = self.preset != Preset::Classic;
         let accel = self.segment_at(self.t).accel;
-        // Rate at which home's yearly pulses reach the traveller, per year of the traveller's life.
-        let rate = ((1.0 - now.beta()) / (1.0 + now.beta())).sqrt();
-        let mut text = if self.is_over() {
+        // Doppler factor at cruise: pulses from a twin moving away arrive this many times slower,
+        // and from one coming closer this many times faster (sqrt((1 + beta) / (1 - beta))).
+        let fast = ((1.0 + self.beta) / (1.0 - self.beta)).sqrt();
+        let (t_end, tau_end) = (self.trip.t_end(), self.trip.tau_end());
+        let seen = self.home_sees_turnaround();
+        let turning = if accelerated { "Turning around at 1 g" } else { "Turnaround" };
+        let green = if self.show_lines { " Green: the moment at home the traveller calls \"now\"." } else { "" };
+        if self.is_over() {
             format!(
-                "Reunited: the twin who stayed home aged {:.1} years, the traveller only {:.1}. \
-                 Each counted every pulse the other sent, so both agree who is younger.",
-                self.trip.t_end(),
-                self.trip.tau_end()
+                "Reunited: home aged {t_end:.1} years, the traveller {tau_end:.1}, and both agree: home \
+                 received {} pulses, the traveller {}. Only the traveller changed frames, so they saw \
+                 home's pulses speed up halfway through, while home saw theirs speed up only near the end.",
+                self.traveller_pulses.len(),
+                self.home_pulses.len()
             )
         } else if self.t == 0.0 {
-            format!(
-                "One twin flies to a star {d} light-years away and back; the other stays home. \
-                 Each sends a light pulse every year of their own life (thin diagonal lines)."
-            )
-        } else if (now.x - d).abs() < 0.04 * d || (accelerated && accel < 0.0) {
-            "Turning around at the star. This is what breaks the symmetry: only the traveller \
-             feels a push and changes from one frame to another."
+            "The paradox: while they coast, each twin is moving relative to the other, so each finds the \
+             other's clock running slow. Yet when they meet again only one can be younger. Each sends a \
+             light pulse every year of their own life (thin diagonal lines): watch what each receives."
                 .to_string()
+        } else if (now.x - d).abs() < 0.04 * d || (accelerated && accel < 0.0) {
+            if self.show_lines {
+                let (before, after) = self.trip.turning();
+                let swing = SimultaneityLine { event: after }.home_time() - SimultaneityLine { event: before }.home_time();
+                format!(
+                    "{turning}: only the traveller changes direction, and home's pulses start arriving \
+                     faster. Their \"now\" at home (green) swings forward {swing:.1} years: a new frame slices \
+                     spacetime differently, nothing happens at home. Home sees the turnaround {d} years later."
+                )
+            } else {
+                let faster = if accelerated { format!("start arriving faster, up to {fast:.1}x") } else { format!("now arrive {fast:.1}x faster") };
+                format!(
+                    "{turning}: only the traveller changes direction, and they notice at once: home's pulses \
+                     {faster}. The home twin can't notice yet: the light showing the turnaround needs {d} \
+                     years to get home."
+                )
+            }
+        } else if self.t >= seen {
+            format!(
+                "Only now does the light from the turnaround reach home. So home got the traveller's pulses \
+                 slowly for {seen:.1} of its {t_end:.1} years and quickly for just {:.1}, while the traveller \
+                 got home's slowly for half the trip and quickly for the other half.",
+                t_end - seen
+            )
         } else if now.phi > 0.0 && accel > 0.0 {
-            "Accelerating away from home at 1 g, pressed into the seat.".to_string()
+            format!("Accelerating away from home at 1 g. Only the traveller feels it, pressed into the seat.{green}")
         } else if now.phi > 0.0 {
             format!(
-                "Flying away at {:.2}c. Home's yearly pulses have to chase the ship, so the \
-                 traveller receives one only every {:.1} of their years.",
-                now.beta(),
-                1.0 / rate
+                "Flying away at {:.2}c. Each twin receives the other's yearly pulses only once every {fast:.1} \
+                 of their own years. So far it's perfectly symmetric: neither can say who is really moving.{green}",
+                now.beta()
             )
         } else if accel > 0.0 {
-            "Braking at 1 g to land back home.".to_string()
+            format!("Braking at 1 g to land back home. Home is still receiving the slow pulses sent on the way out.{green}")
         } else {
             format!(
-                "Flying home. Now home's pulses rush in {:.1}x faster than they were sent: the \
-                 traveller catches up on the years they missed.",
-                rate
+                "Flying home. The traveller gets home's pulses {fast:.1}x faster, catching up on the years they \
+                 missed. At home the traveller's pulses still arrive slowly: they were sent on the way out.{green}"
             )
-        };
-        if self.show_lines {
-            text.push_str(" Green: the home time the traveller calls \"now\".");
         }
-        text
     }
 
     fn traveller(&self) -> Event {
@@ -418,7 +471,18 @@ fn faded(color: Color, alpha: f32) -> Color {
 
 impl Simulation for TwinParadox {
     fn step(&mut self, dt: f64) {
-        self.t = (self.t + dt).min(self.trip.t_end());
+        if self.dwell > 0.0 {
+            self.dwell -= dt / self.time_scale(); // dt is in years
+            return;
+        }
+        let next = (self.t + dt).min(self.trip.t_end());
+        // Stop exactly at the first event this step would pass, so it counts as having happened.
+        if let Some(&stop) = self.stops().iter().find(|&&stop| stop > self.t && stop <= next) {
+            self.t = stop;
+            self.dwell = DWELL;
+            return;
+        }
+        self.t = next;
     }
 
     fn is_over(&self) -> bool {
@@ -489,6 +553,17 @@ impl Simulation for TwinParadox {
             dot(pulse.x_emit, pulse.t_emit, 3.0, traveller_color);
         }
 
+        // The light from the turnaround on its way home: home can't know of it before it arrives.
+        let turn = self.trip.turnaround();
+        let seen = self.home_sees_turnaround();
+        if self.t >= turn.t {
+            let t_now = self.t.min(seen);
+            line(turn.x, turn.t, turn.x - (t_now - turn.t), t_now, 2.0, faded(WHITE, 0.8));
+            if self.t >= seen {
+                dot(0.0, seen, 4.5, WHITE);
+            }
+        }
+
         // The traveller's lines of simultaneity, to home's worldline.
         let now = self.traveller();
         if self.show_lines {
@@ -538,6 +613,11 @@ impl Simulation for TwinParadox {
             let current = SimultaneityLine { event: now };
             label(&mut labels, p(0.0, current.home_time()) + vec2(-8.0 * px, 0.0), "traveller's \"now\"", GREEN, 1.0);
         }
+        // Left of home, past the year labels: on the right it would cover the traveller, who is
+        // heading home by then.
+        if self.t >= seen {
+            label(&mut labels, p(0.0, seen) + vec2(-55.0 * px, 0.0), "home sees the turnaround", WHITE, 1.0);
+        }
         draw_labels(bounds, &labels);
         self.draw_panel();
     }
@@ -550,11 +630,12 @@ impl Simulation for TwinParadox {
         self.playback * self.trip.t_end() / TRIP_SECONDS
     }
 
-    /// The classic trip with lines of simultaneity, at double speed, plus 3 s at the reunion.
+    /// The classic trip with lines of simultaneity, at double speed, with its two stops, plus 3 s
+    /// at the reunion.
     fn demo(&mut self) -> f32 {
         *self = Self::scene(Preset::Classic, Preset::Classic.default_beta(), true);
         self.playback = 2.0;
-        (TRIP_SECONDS / self.playback) as f32 + 3.0
+        (TRIP_SECONDS / self.playback + 2.0 * DWELL) as f32 + 3.0
     }
 
     fn handle_input(&mut self) {
@@ -607,11 +688,16 @@ impl Simulation for TwinParadox {
          the reunion is younger: the traveller's proper time is the length of a bent worldline, which\n\
          is shorter than the straight one at home. The trip is computed exactly (closed-form segments\n\
          of constant proper acceleration), with no numerical integration.\n\
-         The asymmetry: only the traveller changes inertial frame (turns around), so the two are not\n\
-         equivalent. Both twins send a light pulse every year of their own life; each counts the\n\
-         pulses received, and at the reunion both agree on the ages. On the outbound leg each sees the\n\
-         other's pulses arrive slowly (Doppler factor sqrt((1-beta)/(1+beta))); after turnaround the\n\
-         traveller receives them quickly, while home sees the fast pulses only late.\n\
+         The paradox: while coasting, each twin is moving relative to the other, so each finds the other's\n\
+         clock running slow by gamma; yet only one can be younger at the reunion. The asymmetry: only the\n\
+         traveller changes inertial frame (turns around), so the two are not equivalent. Both twins send a\n\
+         light pulse every year of their own life; each counts the pulses received, and at the reunion\n\
+         both agree on the ages. On the outbound leg the situation is symmetric: each receives the other's\n\
+         pulses slowly (Doppler factor sqrt((1-beta)/(1+beta))). The traveller turns around halfway through\n\
+         their own trip and at once starts receiving home's pulses fast. Home learns of the turnaround only\n\
+         when its light arrives, at home time t_turn + distance (8 of 10 years in trip 1), so home receives\n\
+         slow pulses for most of the trip and fast ones only near the end; a white line on the diagram\n\
+         shows that light. The playback stops for 3 s at the turnaround and when home sees it.\n\
          Lines of simultaneity (S key) show the traveller's 'now' at home: at turnaround it swings and\n\
          home's time on it jumps forward. This is a change of coordinates, not anything happening at home.\n\
          Trip 1: instant turnaround, 3 ly at 0.6c by default (home ages 10 years, traveller 8).\n\
@@ -723,6 +809,56 @@ mod tests {
         let tau_of = |t: f64| sim.trip.at_t(t).tau;
         let proper_span = tau_of(sim.home_pulses[1].t_recv) - tau_of(sim.home_pulses[0].t_recv);
         assert!((proper_span - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn home_sees_the_turnaround_late_and_the_trip_stops_there() {
+        // Trip 1: the turnaround is at t = 5 (tau = 4) at the star, and its light gets home at t = 8.
+        let mut sim = TwinParadox::scene(Preset::Classic, 0.6, false);
+        let turn = sim.trip.turnaround();
+        assert!((turn.t - 5.0).abs() < 1e-9 && (turn.tau - 4.0).abs() < 1e-9 && (turn.x - 3.0).abs() < 1e-9);
+        assert!((sim.home_sees_turnaround() - 8.0).abs() < 1e-9);
+        // Home receives the 4 pulses sent on the way out before then, the 4 sent on the way back after.
+        let (outbound, inbound) = sim.traveller_pulses.split_at(4);
+        assert!(outbound.iter().all(|pulse| pulse.t_recv <= 8.0 + 1e-9));
+        assert!(inbound.iter().all(|pulse| pulse.t_recv > 8.0));
+        // The playback stops at both moments.
+        let mut stopped_at = Vec::new();
+        while !sim.is_over() {
+            sim.step(sim.dt());
+            if sim.dwell == DWELL {
+                stopped_at.push(sim.t);
+            }
+        }
+        assert_eq!(stopped_at, vec![5.0, 8.0]);
+        // The 1 g trips turn around at the star too.
+        for preset in [Preset::Star4, Preset::Star25] {
+            let trip = preset.trip(preset.default_beta());
+            let turn = trip.turnaround();
+            assert!(turn.phi.abs() < 1e-9 && (turn.x - preset.distance()).abs() < 1e-9);
+            let (before, after) = trip.turning();
+            assert!((before.phi - preset.default_beta().atanh()).abs() < 1e-9);
+            assert!((after.phi + before.phi).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn captions_fit_in_three_hud_lines() {
+        // About 110 characters fit on a HUD line in the default 1400-pixel window.
+        for preset in [Preset::Classic, Preset::Star4, Preset::Star25] {
+            for show_lines in [false, true] {
+                let mut sim = TwinParadox::scene(preset, preset.default_beta(), show_lines);
+                loop {
+                    let caption = sim.caption();
+                    assert!(caption.len() <= 320, "{} characters: {caption}", caption.len());
+                    if sim.is_over() {
+                        break;
+                    }
+                    sim.step(0.01 * sim.trip.t_end());
+                    sim.dwell = 0.0;
+                }
+            }
+        }
     }
 
     #[test]

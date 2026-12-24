@@ -536,12 +536,25 @@ impl Simulation for TwinParadox {
         line(0.0, 0.0, 0.0, t_end, 2.0, faded(home_color, 0.25));
         line(0.0, 0.0, 0.0, self.t, 2.0, home_color);
 
-        // Light pulses, drawn up to now. They travel at 45 degrees.
+        // The light from the turnaround on its way home: home can't know of it before it arrives.
+        // Wide and under the pulses, because in trip 1 the traveller sends a pulse right then.
+        let turn = self.trip.turnaround();
+        let seen = self.home_sees_turnaround();
+        if self.t >= turn.t {
+            let t_now = self.t.min(seen);
+            line(turn.x, turn.t, turn.x - (t_now - turn.t), t_now, 6.0, faded(WHITE, 0.6));
+        }
+
+        // Light pulses, drawn up to now, with a dot at the front of those still in flight.
+        // They travel at 45 degrees.
         for (pulses, color) in [(&self.home_pulses, home_color), (&self.traveller_pulses, traveller_color)] {
             for pulse in pulses.iter().filter(|pulse| pulse.t_emit <= self.t) {
                 let t_now = self.t.min(pulse.t_recv);
                 let x_now = pulse.x_emit + pulse.direction * (t_now - pulse.t_emit);
-                line(pulse.x_emit, pulse.t_emit, x_now, t_now, 1.0, faded(color, 0.6));
+                line(pulse.x_emit, pulse.t_emit, x_now, t_now, 2.0, faded(color, 0.85));
+                if self.t < pulse.t_recv {
+                    dot(x_now, t_now, 3.5, color);
+                }
             }
         }
 
@@ -552,16 +565,8 @@ impl Simulation for TwinParadox {
         for pulse in self.traveller_pulses.iter().filter(|pulse| pulse.t_emit <= self.t) {
             dot(pulse.x_emit, pulse.t_emit, 3.0, traveller_color);
         }
-
-        // The light from the turnaround on its way home: home can't know of it before it arrives.
-        let turn = self.trip.turnaround();
-        let seen = self.home_sees_turnaround();
-        if self.t >= turn.t {
-            let t_now = self.t.min(seen);
-            line(turn.x, turn.t, turn.x - (t_now - turn.t), t_now, 2.0, faded(WHITE, 0.8));
-            if self.t >= seen {
-                dot(0.0, seen, 4.5, WHITE);
-            }
+        if self.t >= seen {
+            dot(0.0, seen, 4.5, WHITE);
         }
 
         // The traveller's lines of simultaneity, to home's worldline.

@@ -18,7 +18,6 @@ mod navier_stokes;
 mod planets;
 mod relativistic_flight;
 mod relativistic_rocket;
-mod rubber_band;
 mod simultaneity;
 mod slope;
 pub(crate) mod text;
@@ -57,7 +56,6 @@ pub const SIMULATIONS: &[Entry] = &[
     Entry { name: "water", create: || Box::new(water::Water::new()) , source: include_str!("water.rs") },
     Entry { name: "crowded-system", create: || Box::new(crowded_system::CrowdedSystem::new()) , source: include_str!("crowded_system.rs") },
     Entry { name: "curl", create: || Box::new(curl::Curl::new()) , source: include_str!("curl.rs") },
-    Entry { name: "rubber-band", create: || Box::new(rubber_band::RubberBand::new()) , source: include_str!("rubber_band.rs") },
     Entry { name: "coupled-carts", create: || Box::new(coupled_carts::CoupledCarts::new()) , source: include_str!("coupled_carts.rs") },
     Entry { name: "coupled-pendulums", create: || Box::new(coupled_pendulums::CoupledPendulums::new()) , source: include_str!("coupled_pendulums.rs") },
     Entry { name: "relativistic-flight", create: || Box::new(relativistic_flight::RelativisticFlight::new()) , source: include_str!("relativistic_flight.rs") },
